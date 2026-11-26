@@ -10,6 +10,7 @@ mod capabilities_check;
 mod commit_validation;
 mod creator_leaf_node_capabilities;
 mod encoding;
+mod epoch_overflow;
 mod external_add_proposal;
 mod external_commit;
 mod external_commit_builder;
