@@ -45,7 +45,111 @@ impl PublicStagedCommitState {
     }
 }
 
+/// Spec only (hax contract of `PublicGroup::validate_commit`): serializing each inline proposal
+/// of the commit carried by `mls_content` (if any) returns, and an `Ok` output has at most 2^30
+/// bytes. Real proposals satisfy it: they are decoded from (or bounded like) TLS messages.
+#[cfg(hax)]
+pub(crate) fn spec_commit_serialize_bounded(mls_content: &AuthenticatedContent) -> bool {
+    match mls_content.content() {
+        FramedContentBody::Commit(commit) => spec_proposals_serialize_bounded(&commit.proposals),
+        _ => true,
+    }
+}
+
+/// Spec only: [`spec_commit_serialize_bounded`] for a list of proposals.
+#[cfg(hax)]
+pub(crate) fn spec_proposals_serialize_bounded(proposals: &[ProposalOrRef]) -> bool {
+    for proposal_or_ref in proposals.iter() {
+        if let ProposalOrRef::Proposal(proposal) = proposal_or_ref {
+            let proposal: &crate::messages::proposals::Proposal = proposal;
+            if let Ok(encoded) = tls_codec::Serialize::tls_serialize_detached(proposal) {
+                if encoded.len() > 0x4000_0000 {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+/// Spec only: the content of the message is a Commit.
+#[cfg(hax)]
+pub(crate) fn spec_is_commit(mls_content: &AuthenticatedContent) -> bool {
+    matches!(mls_content.content(), FramedContentBody::Commit(_))
+}
+
+/// Spec only: the sender may send a Commit: a member, or a new member joining by external
+/// commit (RFC 9420, Section 6.1: `external` and `new_member_proposal` senders can only send
+/// proposals).
+#[cfg(hax)]
+pub(crate) fn spec_sender_can_commit(sender: &Sender) -> bool {
+    matches!(sender, Sender::Member(_) | Sender::NewMemberCommit)
+}
+
+/// Spec only ([valn0405](https://validation.openmls.tech/#valn0405)): an external commit (sender
+/// `NewMemberCommit`) carries a path.
+#[cfg(hax)]
+pub(crate) fn spec_external_commit_has_path(mls_content: &AuthenticatedContent) -> bool {
+    match (mls_content.sender(), mls_content.content()) {
+        (Sender::NewMemberCommit, FramedContentBody::Commit(commit)) => commit.path.is_some(),
+        _ => true,
+    }
+}
+
+/// Spec only ([valn0402](https://validation.openmls.tech/#valn0402)): an external commit (sender
+/// `NewMemberCommit`) contains at most one inline Remove proposal (RFC 9420, Section 12.2).
+#[cfg(hax)]
+pub(crate) fn spec_external_commit_at_most_one_remove(mls_content: &AuthenticatedContent) -> bool {
+    match (mls_content.sender(), mls_content.content()) {
+        (Sender::NewMemberCommit, FramedContentBody::Commit(commit)) => {
+            spec_at_most_one_inline_remove(&commit.proposals)
+        }
+        _ => true,
+    }
+}
+
+/// Spec only: at most one element of `proposals` is an inline Remove proposal.
+#[cfg(hax)]
+pub(crate) fn spec_at_most_one_inline_remove(proposals: &[ProposalOrRef]) -> bool {
+    let mut seen_remove = false;
+    for proposal_or_ref in proposals.iter() {
+        if let ProposalOrRef::Proposal(proposal) = proposal_or_ref {
+            if proposal.is_remove() {
+                if seen_remove {
+                    return false;
+                }
+                seen_remove = true;
+            }
+        }
+    }
+    true
+}
+
+#[cfg_attr(hax, hax_lib::attributes)]
 impl PublicGroup {
+    /// Hax contract.
+    ///
+    /// Panic freedom: for any commit, sender and lifetime policy, provided the ratchet tree is
+    /// well formed and the inline proposals serialize to at most 2^30 bytes (`crypto.hash`
+    /// returning is the `OpenMlsCrypto` `Lawful` hypothesis in Lean).
+    ///
+    /// Functional correctness of the checks that only depend on the message and the group's
+    /// epoch: if the commit is accepted, it passed each of them.
+    #[cfg_attr(hax, hax_lib::requires(
+        self.treesync().tree().spec_well_formed() && spec_commit_serialize_bounded(mls_content)
+    ))]
+    #[cfg_attr(hax, hax_lib::ensures(|result| !result.is_ok() || (
+        // valn1201: the message is for the current epoch of the group
+        mls_content.epoch() == self.group_context().epoch()
+        // the message is a Commit
+        && spec_is_commit(mls_content)
+        // `External` and `NewMemberProposal` senders cannot commit
+        && spec_sender_can_commit(mls_content.sender())
+        // valn0405: an external commit has a path
+        && spec_external_commit_has_path(mls_content)
+        // valn0402: an external commit has at most one inline Remove proposal
+        && spec_external_commit_at_most_one_remove(mls_content)
+    )))]
     pub(crate) fn validate_commit<'a>(
         &self,
         mls_content: &'a AuthenticatedContent,

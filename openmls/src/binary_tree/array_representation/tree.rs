@@ -55,6 +55,7 @@ pub(crate) struct ABinaryTree<L: Clone + Debug + Default, P: Clone + Debug + Def
     default_parent: P,
 }
 
+#[cfg_attr(hax, hax_lib::attributes)]
 impl<L: Clone + Debug + Default, P: Clone + Debug + Default> ABinaryTree<L, P> {
     /// Create a tree from the given vector of nodes. The vector of nodes can't
     /// be empty and has to yield a full, left-balanced binary tree. The nodes
@@ -63,6 +64,7 @@ impl<L: Clone + Debug + Default, P: Clone + Debug + Default> ABinaryTree<L, P> {
     /// of nodes does not allow the creation of a full, left-balanced binary
     /// tree and an [`ABinaryTreeError::OutOfRange`] error if the number of
     /// given nodes exceeds the range of [`TreeNodeIndex`].
+    #[cfg_attr(hax, hax_lib::ensures(|_| true))]
     pub(crate) fn new(nodes: Vec<TreeNode<L, P>>) -> Result<Self, ABinaryTreeError> {
         // No more than 2^30 nodes
         if nodes.len() > MAX_TREE_SIZE as usize {
@@ -114,6 +116,7 @@ impl<L: Clone + Debug + Default, P: Clone + Debug + Default> ABinaryTree<L, P> {
     /// Returns an error if:
     /// * The total number of nodes exceeds `MAX_TREE_SIZE`
     /// * The vectors don't form a valid full, left-balanced binary tree
+    #[cfg_attr(hax, hax_lib::ensures(|_| true))]
     pub(crate) fn from_components(
         leaf_nodes: Vec<L>,
         parent_nodes: Vec<P>,
@@ -137,6 +140,7 @@ impl<L: Clone + Debug + Default, P: Clone + Debug + Default> ABinaryTree<L, P> {
     /// `leaf_index`, where the indexing corresponds to the array representation
     /// of the underlying binary tree. Returns the default value if the node
     /// cannot be found.
+    #[cfg_attr(hax, hax_lib::ensures(|_| true))]
     pub(in crate::binary_tree) fn leaf_by_index(&self, leaf_index: LeafNodeIndex) -> &L {
         self.leaf_nodes
             .get(leaf_index.usize())
@@ -154,10 +158,24 @@ impl<L: Clone + Debug + Default, P: Clone + Debug + Default> ABinaryTree<L, P> {
     }
 
     /// Return the number of nodes in the tree.
+    #[cfg_attr(hax, hax_lib::requires(self.leaf_nodes.len() + self.parent_nodes.len() <= MAX_TREE_SIZE as usize))]
+    #[cfg_attr(hax, hax_lib::ensures(|r| r.u32() > 0))]
     pub(crate) fn tree_size(&self) -> TreeSize {
         // We can cast the size to a u32, because the maximum size of a
         // tree is 2^30.
         TreeSize::new((self.leaf_nodes.len() + self.parent_nodes.len()) as u32)
+    }
+
+    /// Spec only (hax contracts, e.g. `PublicGroup::validate_commit`): the tree has at most
+    /// `MAX_TREE_SIZE` nodes and one more leaf than parents, the invariant established by
+    /// `new`, `from_components` and `merge_diff`. Evaluating it cannot overflow.
+    #[cfg(hax)]
+    pub(crate) fn spec_well_formed(&self) -> bool {
+        let leaves = self.leaf_nodes.len();
+        let parents = self.parent_nodes.len();
+        parents <= MAX_TREE_SIZE as usize
+            && leaves <= MAX_TREE_SIZE as usize - parents
+            && leaves == parents + 1
     }
 
     /// Return the number of leaf nodes in the tree.

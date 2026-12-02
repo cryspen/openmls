@@ -188,7 +188,7 @@ opaque
   Stub.stub "binary_tree.array_representation.tree.ABinaryTree.Insts.Serde_coreDeDeserialize.deserialize"
 
 /-- [openmls::binary_tree::array_representation::tree::{impl core::fmt::Debug for openmls::binary_tree::array_representation::tree::ABinaryTreeError}::fmt]:
-    Source: 'openmls/src/binary_tree/array_representation/tree.rs', lines 272:16-272:21
+    Source: 'openmls/src/binary_tree/array_representation/tree.rs', lines 290:16-290:21
     Visibility: public -/
 opaque
   binary_tree.array_representation.tree.ABinaryTreeError.Insts.CoreFmtDebug.fmt
@@ -198,7 +198,7 @@ opaque
   Stub.stub "binary_tree.array_representation.tree.ABinaryTreeError.Insts.CoreFmtDebug.fmt"
 
 /-- [openmls::binary_tree::array_representation::tree::{impl core::fmt::Display for openmls::binary_tree::array_representation::tree::ABinaryTreeError}::fmt]:
-    Source: 'openmls/src/binary_tree/array_representation/tree.rs', lines 272:9-272:14
+    Source: 'openmls/src/binary_tree/array_representation/tree.rs', lines 290:9-290:14
     Visibility: public -/
 opaque
   binary_tree.array_representation.tree.ABinaryTreeError.Insts.CoreFmtDisplay.fmt
@@ -259,7 +259,7 @@ opaque
   Stub.stub "binary_tree.array_representation.treemath.LeafNodeIndex.Insts.CoreFmtDisplay.fmt"
 
 /-- [openmls::binary_tree::array_representation::treemath::{impl core::fmt::Debug for openmls::binary_tree::array_representation::treemath::ParentNodeIndex}::fmt]:
-    Source: 'openmls/src/binary_tree/array_representation/treemath.rs', lines 78:9-78:14
+    Source: 'openmls/src/binary_tree/array_representation/treemath.rs', lines 83:9-83:14
     Visibility: public -/
 opaque
   binary_tree.array_representation.treemath.ParentNodeIndex.Insts.CoreFmtDebug.fmt
@@ -270,7 +270,7 @@ opaque
   Stub.stub "binary_tree.array_representation.treemath.ParentNodeIndex.Insts.CoreFmtDebug.fmt"
 
 /-- [openmls::binary_tree::array_representation::treemath::_#2::{impl serde_core::ser::Serialize for openmls::binary_tree::array_representation::treemath::ParentNodeIndex}::serialize]:
-    Source: 'openmls/src/binary_tree/array_representation/treemath.rs', lines 78:61-78:70
+    Source: 'openmls/src/binary_tree/array_representation/treemath.rs', lines 83:61-83:70
     Visibility: public -/
 opaque
   binary_tree.array_representation.treemath.ParentNodeIndex.Insts.Serde_coreSerSerialize.serialize
@@ -288,7 +288,7 @@ opaque
   Stub.stub "binary_tree.array_representation.treemath.ParentNodeIndex.Insts.Serde_coreSerSerialize.serialize"
 
 /-- [openmls::binary_tree::array_representation::treemath::_#3::{impl serde_core::de::Deserialize<'de> for openmls::binary_tree::array_representation::treemath::ParentNodeIndex}::deserialize]:
-    Source: 'openmls/src/binary_tree/array_representation/treemath.rs', lines 78:72-78:83
+    Source: 'openmls/src/binary_tree/array_representation/treemath.rs', lines 83:72-83:83
     Visibility: public -/
 opaque
   binary_tree.array_representation.treemath.ParentNodeIndex.Insts.Serde_coreDeDeserialize.deserialize
@@ -299,7 +299,7 @@ opaque
   Stub.stub "binary_tree.array_representation.treemath.ParentNodeIndex.Insts.Serde_coreDeDeserialize.deserialize"
 
 /-- [openmls::binary_tree::array_representation::treemath::{impl core::fmt::Debug for openmls::binary_tree::array_representation::treemath::TreeNodeIndex}::fmt]:
-    Source: 'openmls/src/binary_tree/array_representation/treemath.rs', lines 143:9-143:14
+    Source: 'openmls/src/binary_tree/array_representation/treemath.rs', lines 153:9-153:14
     Visibility: public -/
 opaque
   binary_tree.array_representation.treemath.TreeNodeIndex.Insts.CoreFmtDebug.fmt
@@ -310,7 +310,7 @@ opaque
   Stub.stub "binary_tree.array_representation.treemath.TreeNodeIndex.Insts.CoreFmtDebug.fmt"
 
 /-- [openmls::binary_tree::array_representation::treemath::_#4::{impl serde_core::ser::Serialize for openmls::binary_tree::array_representation::treemath::TreeNodeIndex}::serialize]:
-    Source: 'openmls/src/binary_tree/array_representation/treemath.rs', lines 143:44-143:53
+    Source: 'openmls/src/binary_tree/array_representation/treemath.rs', lines 153:44-153:53
     Visibility: public -/
 opaque
   binary_tree.array_representation.treemath.TreeNodeIndex.Insts.Serde_coreSerSerialize.serialize
@@ -328,7 +328,7 @@ opaque
   Stub.stub "binary_tree.array_representation.treemath.TreeNodeIndex.Insts.Serde_coreSerSerialize.serialize"
 
 /-- [openmls::binary_tree::array_representation::treemath::_#5::{impl serde_core::de::Deserialize<'de> for openmls::binary_tree::array_representation::treemath::TreeNodeIndex}::deserialize]:
-    Source: 'openmls/src/binary_tree/array_representation/treemath.rs', lines 143:55-143:66
+    Source: 'openmls/src/binary_tree/array_representation/treemath.rs', lines 153:55-153:66
     Visibility: public -/
 opaque
   binary_tree.array_representation.treemath.TreeNodeIndex.Insts.Serde_coreDeDeserialize.deserialize
@@ -339,7 +339,7 @@ opaque
   Stub.stub "binary_tree.array_representation.treemath.TreeNodeIndex.Insts.Serde_coreDeDeserialize.deserialize"
 
 /-- [openmls::binary_tree::array_representation::treemath::{impl core::fmt::Debug for openmls::binary_tree::array_representation::treemath::TreeSize}::fmt]:
-    Source: 'openmls/src/binary_tree/array_representation/treemath.rs', lines 212:9-212:14
+    Source: 'openmls/src/binary_tree/array_representation/treemath.rs', lines 226:9-226:14
     Visibility: public -/
 opaque binary_tree.array_representation.treemath.TreeSize.Insts.CoreFmtDebug.fmt
   :
@@ -348,7 +348,7 @@ opaque binary_tree.array_representation.treemath.TreeSize.Insts.CoreFmtDebug.fmt
   Stub.stub "binary_tree.array_representation.treemath.TreeSize.Insts.CoreFmtDebug.fmt"
 
 /-- [openmls::binary_tree::array_representation::treemath::_#6::{impl serde_core::ser::Serialize for openmls::binary_tree::array_representation::treemath::TreeSize}::serialize]:
-    Source: 'openmls/src/binary_tree/array_representation/treemath.rs', lines 212:61-212:70
+    Source: 'openmls/src/binary_tree/array_representation/treemath.rs', lines 226:61-226:70
     Visibility: public -/
 opaque
   binary_tree.array_representation.treemath.TreeSize.Insts.Serde_coreSerSerialize.serialize
@@ -366,7 +366,7 @@ opaque
   Stub.stub "binary_tree.array_representation.treemath.TreeSize.Insts.Serde_coreSerSerialize.serialize"
 
 /-- [openmls::binary_tree::array_representation::treemath::_#7::{impl serde_core::de::Deserialize<'de> for openmls::binary_tree::array_representation::treemath::TreeSize}::deserialize]:
-    Source: 'openmls/src/binary_tree/array_representation/treemath.rs', lines 212:72-212:83
+    Source: 'openmls/src/binary_tree/array_representation/treemath.rs', lines 226:72-226:83
     Visibility: public -/
 opaque
   binary_tree.array_representation.treemath.TreeSize.Insts.Serde_coreDeDeserialize.deserialize

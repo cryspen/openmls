@@ -11,7 +11,7 @@
 
 
 diff --git a/Cargo.lock b/Cargo.lock
-index 593f3d381..026278e3c 100644
+index 2bd51ea88..3881d8022 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
 @@ -572,31 +572,6 @@ version = "1.2.0"
@@ -46,7 +46,7 @@ index 593f3d381..026278e3c 100644
  [[package]]
  name = "crunchy"
  version = "0.2.4"
-@@ -2250,7 +2225,6 @@ dependencies = [
+@@ -2287,7 +2262,6 @@ dependencies = [
   "openmls_traits",
   "pretty_env_logger",
   "rand",
@@ -54,7 +54,7 @@ index 593f3d381..026278e3c 100644
   "serde",
   "serde_bytes",
   "serde_json",
-@@ -2811,26 +2785,6 @@ version = "0.10.1"
+@@ -2848,26 +2822,6 @@ version = "0.10.1"
  source = "registry+https://github.com/rust-lang/crates.io-index"
  checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
  
@@ -82,7 +82,7 @@ index 593f3d381..026278e3c 100644
  name = "refinery"
  version = "0.10.0"
 diff --git a/openmls/Cargo.toml b/openmls/Cargo.toml
-index 0a2d1de30..87ed25b22 100644
+index 83e6b4e7a..fcc3f5195 100644
 --- a/openmls/Cargo.toml
 +++ b/openmls/Cargo.toml
 @@ -30,7 +30,6 @@ openmls_libcrux_crypto = { workspace = true, optional = true }

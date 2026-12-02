@@ -42,6 +42,7 @@ impl std::fmt::Display for LeafNodeIndex {
     }
 }
 
+#[cfg_attr(hax, hax_lib::attributes)]
 impl LeafNodeIndex {
     /// Create a new `LeafNodeIndex` from a `u32`.
     pub fn new(index: u32) -> Self {
@@ -63,11 +64,15 @@ impl LeafNodeIndex {
     }
 
     /// Return the index as a TreeNodeIndex value.
+    #[cfg_attr(hax, hax_lib::requires(self.0 <= u32::MAX / 2))]
+    #[cfg_attr(hax, hax_lib::ensures(|r| r == self.0 * 2))]
     fn to_tree_index(self) -> u32 {
         self.0 * 2
     }
 
     /// Warning: Only use when the node index represents a leaf node
+    #[cfg_attr(hax, hax_lib::requires(node_index % 2 == 0))]
+    #[cfg_attr(hax, hax_lib::ensures(|r| r.0 == node_index / 2))]
     fn from_tree_index(node_index: u32) -> Self {
         debug_assert!(node_index.is_multiple_of(2));
         LeafNodeIndex(node_index / 2)
@@ -78,6 +83,7 @@ impl LeafNodeIndex {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct ParentNodeIndex(u32);
 
+#[cfg_attr(hax, hax_lib::attributes)]
 impl ParentNodeIndex {
     /// Create a new `ParentNodeIndex` from a `u32`.
     pub(crate) fn new(index: u32) -> Self {
@@ -99,11 +105,15 @@ impl ParentNodeIndex {
     }
 
     /// Return the index as a TreeNodeIndex value.
+    #[cfg_attr(hax, hax_lib::requires(self.0 <= u32::MAX / 2))]
+    #[cfg_attr(hax, hax_lib::ensures(|r| r == self.0 * 2 + 1))]
     fn to_tree_index(self) -> u32 {
         self.0 * 2 + 1
     }
 
     /// Warning: Only use when the node index represents a parent node
+    #[cfg_attr(hax, hax_lib::requires(node_index % 2 == 1))]
+    #[cfg_attr(hax, hax_lib::ensures(|r| r.0 == node_index / 2))]
     fn from_tree_index(node_index: u32) -> Self {
         debug_assert!(node_index > 0);
         debug_assert!(node_index % 2 == 1);
@@ -146,8 +156,10 @@ pub enum TreeNodeIndex {
     Parent(ParentNodeIndex),
 }
 
+#[cfg_attr(hax, hax_lib::attributes)]
 impl TreeNodeIndex {
     /// Create a new `TreeNodeIndex` from a `u32`.
+    #[cfg_attr(hax, hax_lib::ensures(|_| true))]
     fn new(index: u32) -> Self {
         if index.is_multiple_of(2) {
             TreeNodeIndex::Leaf(LeafNodeIndex::from_tree_index(index))
@@ -171,6 +183,8 @@ impl TreeNodeIndex {
     }
 
     /// Return the inner value as `u32`.
+    #[cfg_attr(hax, hax_lib::requires(self.valid()))]
+    #[cfg_attr(hax, hax_lib::ensures(|r| r <= MAX_TREE_INDEX))]
     fn u32(&self) -> u32 {
         match self {
             TreeNodeIndex::Leaf(index) => index.to_tree_index(),
@@ -212,10 +226,13 @@ impl PartialOrd for TreeNodeIndex {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(crate) struct TreeSize(u32);
 
+#[cfg_attr(hax, hax_lib::attributes)]
 impl TreeSize {
     /// Create a new `TreeSize` from `nodes`, which will be rounded up to the
     /// next power of 2. The tree size then reflects the smallest tree that can
     /// contain the number of nodes.
+    #[cfg_attr(hax, hax_lib::requires(nodes < 1 << 31))]
+    #[cfg_attr(hax, hax_lib::ensures(|r| r.0 > 0))]
     pub(crate) fn new(nodes: u32) -> Self {
         let k = log2(nodes);
         TreeSize((1 << (k + 1)) - 1)
@@ -244,16 +261,21 @@ impl TreeSize {
 
     /// Returns `true` if the leaf is in the left subtree and `false` otherwise.
     /// If there is only one leaf in the tree, it returns `false`.
+    #[cfg_attr(hax, hax_lib::ensures(|_| true))]
     pub(crate) fn leaf_is_left(&self, leaf_index: LeafNodeIndex) -> bool {
         leaf_index.u32() < self.leaf_count() / 2
     }
 
     /// Increase the size.
+    #[cfg_attr(hax, hax_lib::requires(self.0 <= u32::MAX / 2))]
+    #[cfg_attr(hax, hax_lib::ensures(|_| future(self).0 == self.0 * 2 + 1))]
     pub(super) fn inc(&mut self) {
         self.0 = self.0 * 2 + 1;
     }
 
     /// Decrease the size.
+    #[cfg_attr(hax, hax_lib::requires(self.0 >= 2))]
+    #[cfg_attr(hax, hax_lib::ensures(|_| true))]
     pub(super) fn dec(&mut self) {
         debug_assert!(self.0 >= 2);
         if self.0 >= 2 {
@@ -300,6 +322,7 @@ fn test_leaf_is_left() {
     assert!(!TreeSize::new(15).leaf_is_left(LeafNodeIndex::new(7)));
 }
 
+#[cfg_attr(hax, hax_lib::ensures(|r| r <= 31))]
 fn log2(x: u32) -> usize {
     if x == 0 {
         return 0;
@@ -307,17 +330,22 @@ fn log2(x: u32) -> usize {
     (31 - x.leading_zeros()) as usize
 }
 
+#[cfg_attr(hax, hax_lib::ensures(|r| r <= 32))]
 pub fn level(index: u32) -> usize {
     // The cast is always valid, as there is at most 32 trailing ones
     index.trailing_ones() as usize
 }
 
+#[cfg_attr(hax, hax_lib::requires(size.0 > 0))]
+#[cfg_attr(hax, hax_lib::ensures(|_| true))]
 pub(crate) fn root(size: TreeSize) -> TreeNodeIndex {
     let size = size.u32();
     debug_assert!(size > 0);
     TreeNodeIndex::new((1 << log2(size)) - 1)
 }
 
+#[cfg_attr(hax, hax_lib::requires(index.0 <= u32::MAX / 2))]
+#[cfg_attr(hax, hax_lib::ensures(|_| true))]
 pub(crate) fn left(index: ParentNodeIndex) -> TreeNodeIndex {
     let x = index.to_tree_index();
     let k = level(x);
@@ -326,6 +354,8 @@ pub(crate) fn left(index: ParentNodeIndex) -> TreeNodeIndex {
     TreeNodeIndex::new(index)
 }
 
+#[cfg_attr(hax, hax_lib::requires(index.0 <= u32::MAX / 2))]
+#[cfg_attr(hax, hax_lib::ensures(|_| true))]
 pub(crate) fn right(index: ParentNodeIndex) -> TreeNodeIndex {
     let x = index.to_tree_index();
     let k = level(x);
@@ -336,6 +366,8 @@ pub(crate) fn right(index: ParentNodeIndex) -> TreeNodeIndex {
 
 /// Warning: There is no check about the tree size and whether the parent is
 /// beyond the root
+#[cfg_attr(hax, hax_lib::requires(x.valid()))]
+#[cfg_attr(hax, hax_lib::ensures(|_| true))]
 fn parent(x: TreeNodeIndex) -> ParentNodeIndex {
     let x = x.u32();
     let k = level(x);
@@ -350,6 +382,8 @@ pub(crate) fn test_parent(index: TreeNodeIndex) -> ParentNodeIndex {
     parent(index)
 }
 
+#[cfg_attr(hax, hax_lib::requires(index.valid()))]
+#[cfg_attr(hax, hax_lib::ensures(|_| true))]
 fn sibling(index: TreeNodeIndex) -> TreeNodeIndex {
     let p = parent(index);
     match index.u32().cmp(&p.to_tree_index()) {
@@ -367,6 +401,8 @@ pub(crate) fn test_sibling(index: TreeNodeIndex) -> TreeNodeIndex {
 
 /// Direct path from a node to the root.
 /// Does not include the node itself.
+#[cfg_attr(hax, hax_lib::requires(size.0 > 0 && size.0 <= MAX_TREE_SIZE && size.0 & (size.0 + 1) == 0 && node_index.0 < size.leaf_count()))]
+#[cfg_attr(hax, hax_lib::ensures(|_| true))]
 pub(crate) fn direct_path(node_index: LeafNodeIndex, size: TreeSize) -> Vec<ParentNodeIndex> {
     let r = root(size).u32();
 
@@ -401,6 +437,8 @@ pub(crate) fn copath(leaf_index: LeafNodeIndex, size: TreeSize) -> Vec<TreeNodeI
 
 /// Common ancestor of two leaf nodes, aka the node where their direct paths
 /// intersect.
+#[cfg_attr(hax, hax_lib::requires(x.0 != y.0 && x.valid() && y.valid()))]
+#[cfg_attr(hax, hax_lib::ensures(|_| true))]
 pub(super) fn lowest_common_ancestor(x: LeafNodeIndex, y: LeafNodeIndex) -> ParentNodeIndex {
     let x = x.to_tree_index();
     let y = y.to_tree_index();
@@ -423,6 +461,8 @@ pub(super) fn lowest_common_ancestor(x: LeafNodeIndex, y: LeafNodeIndex) -> Pare
 
 /// The common direct path of two leaf nodes, i.e. the path from their common
 /// ancestor to the root.
+#[cfg_attr(hax, hax_lib::requires(size.0 > 0 && size.0 <= MAX_TREE_SIZE && size.0 & (size.0 + 1) == 0 && x.0 < size.leaf_count() && y.0 < size.leaf_count()))]
+#[cfg_attr(hax, hax_lib::ensures(|_| true))]
 pub(crate) fn common_direct_path(
     x: LeafNodeIndex,
     y: LeafNodeIndex,
@@ -456,6 +496,7 @@ pub(crate) fn node_width(n: usize) -> usize {
     }
 }
 
+#[cfg_attr(hax, hax_lib::ensures(|_| true))]
 pub(crate) fn is_node_in_tree(node_index: TreeNodeIndex, size: TreeSize) -> bool {
     node_index.valid() && node_index.u32() < size.u32()
 }

@@ -9,7 +9,7 @@ on the openmls test vectors.
   language, LLBC) and [aeneas](https://github.com/AeneasVerif/aeneas) (LLBC to a
   pure functional Lean model, with borrows turned into values and backward
   functions). The whole crate is extracted (default features, no tests):
-  4829 of the 5639 openmls functions (85.6%) get a Lean body; the others are Debug /
+  4837 of the 5647 openmls functions (85.7%) get a Lean body; the others are Debug /
   Display / serde / `Error::source` impls, left out by design, and 15
   functions that aeneas cannot translate yet (see [Coverage](#coverage)).
 - **The extracted code runs.** The Lean definitions are executable. `Harness/`
@@ -149,14 +149,14 @@ closures are not counted) extracted with a body and without one:
 
 | module | functions | with body | Debug/Display | serde | Error::source | other opaque | cycle-broken | % with body |
 |---|---|---|---|---|---|---|---|---|
-| binary_tree | 193 | 168 | 12 | 12 | 1 | 0 | 0 | 87.0% |
+| binary_tree | 194 | 169 | 12 | 12 | 1 | 0 | 0 | 87.1% |
 | ciphersuite | 242 | 209 | 17 | 16 | 0 | 0 | 0 | 86.4% |
 | credentials | 110 | 87 | 10 | 11 | 2 | 0 | 0 | 79.1% |
 | error | 38 | 31 | 6 | 0 | 1 | 0 | 0 | 81.6% |
 | extensions | 406 | 348 | 32 | 24 | 2 | 0 | 0 | 85.7% |
 | framing | 676 | 599 | 42 | 32 | 2 | 0 | 1 | 88.6% |
 | grease | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 100.0% |
-| group | 1602 | 1368 | 138 | 52 | 41 | 1 | 2 | 85.4% |
+| group | 1609 | 1375 | 138 | 52 | 41 | 1 | 2 | 85.5% |
 | key_packages | 225 | 190 | 14 | 16 | 2 | 0 | 3 | 84.4% |
 | messages | 647 | 552 | 36 | 54 | 2 | 0 | 3 | 85.3% |
 | schedule | 362 | 298 | 26 | 36 | 2 | 0 | 0 | 82.3% |
@@ -165,12 +165,13 @@ closures are not counted) extracted with a body and without one:
 | tree | 113 | 90 | 8 | 14 | 1 | 0 | 0 | 79.6% |
 | treesync | 942 | 812 | 68 | 44 | 13 | 0 | 5 | 86.2% |
 | versions | 33 | 27 | 4 | 2 | 0 | 0 | 0 | 81.8% |
-| **total** | **5639** | **4829** | **413** | **313** | **69** | **1** | **14** | **85.6%** |
+| **total** | **5647** | **4837** | **413** | **313** | **69** | **1** | **14** | **85.7%** |
 
-Leaving out the 795 functions without a body by design, 4829 of the 4844
-remaining functions (99.7%) are extracted with a body. Not counted in the
-table: 1075 closure methods, 220 loop definitions and 1298 trait impl
-records, all with a body.
+Leaving out the 795 functions without a body by design, 4837 of the 4852
+remaining functions (99.7%) are extracted with a body. The counts include
+the 8 `spec_*` functions of the hax contracts (`#[cfg(hax)]`, extracted
+only). Not counted in the table: 1075 closure methods, 224 loop definitions
+and 1298 trait impl records, all with a body.
 
 The functions without a body are axioms (`opaque` stubs at run time) with the
 signature of the Rust function:

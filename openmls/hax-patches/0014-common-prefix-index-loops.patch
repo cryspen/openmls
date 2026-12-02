@@ -15,10 +15,10 @@
 
 
 diff --git a/openmls/src/binary_tree/array_representation/treemath.rs b/openmls/src/binary_tree/array_representation/treemath.rs
-index 502fd542a..3b7093aa3 100644
+index ba0c94c11..424025132 100644
 --- a/openmls/src/binary_tree/array_representation/treemath.rs
 +++ b/openmls/src/binary_tree/array_representation/treemath.rs
-@@ -435,12 +435,13 @@ pub(crate) fn common_direct_path(
+@@ -475,12 +475,13 @@ pub(crate) fn common_direct_path(
  
      let mut common_path = vec![];
  
