@@ -1,0 +1,57 @@
+    Aeneas limitation avoided: "Joining region abstractions containing shared loans
+    whose shared value contains borrows is not supported yet"
+    (TreeSyncDiff::filtered_common_direct_path).
+
+    The loop computing the common prefix of the two direct paths runs in a context
+    containing a shared loan of the `TreeSyncDiff<'_>` (which contains borrows),
+    and Aeneas can't join such contexts at the loop entry.
+
+    This moves the loop to a free function `common_prefix` over the two slices,
+    which doesn't have the diff in its context. Behaviour is unchanged.
+
+
+diff --git a/openmls/src/treesync/diff.rs b/openmls/src/treesync/diff.rs
+index b7c8c24d3..3fcae0022 100644
+--- a/openmls/src/treesync/diff.rs
++++ b/openmls/src/treesync/diff.rs
+@@ -925,15 +925,7 @@ impl TreeSyncDiff<'_> {
+         x_path.reverse();
+         y_path.reverse();
+ 
+-        let mut common_path = vec![];
+-
+-        for (x, y) in x_path.iter().zip(y_path.iter()) {
+-            if x == y {
+-                common_path.push(*x);
+-            } else {
+-                break;
+-            }
+-        }
++        let mut common_path = common_prefix(&x_path, &y_path);
+ 
+         common_path.reverse();
+         common_path
+@@ -1031,3 +1023,23 @@ where
+     }
+     index
+ }
++
++/// Returns the longest common prefix of `x_path` and `y_path`.
++///
++/// This loop of [`TreeSyncDiff::filtered_common_direct_path`] is in a separate
++/// function, which doesn't take the diff: Aeneas doesn't support joining the
++/// contexts of a loop in the presence of shared loans whose value contains
++/// borrows (here, of the `TreeSyncDiff<'_>`).
++fn common_prefix(x_path: &[ParentNodeIndex], y_path: &[ParentNodeIndex]) -> Vec<ParentNodeIndex> {
++    let mut common_path = vec![];
++
++    for (x, y) in x_path.iter().zip(y_path.iter()) {
++        if x == y {
++            common_path.push(*x);
++        } else {
++            break;
++        }
++    }
++
++    common_path
++}

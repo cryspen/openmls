@@ -1,0 +1,29 @@
+    Aeneas limitation avoided: nested borrows ("Internal error" when entering the
+    loops over `proposals` and `queued_proposals`) in
+    `VerifiedExternalCommitBuilder::build_group` (the second stage of
+    `ExternalCommitBuilder::build_group`). The closure of
+    `inline_proposals.chain(remove_proposal).map(|p| ...)` captured `provider`
+    (a `&Provider`) by reference, i.e. a `&'r &'p Provider`.
+
+    Change: `.map(move |p| ...)`. The captured variables are `ciphersuite`
+    (`Ciphersuite: Copy`) and `provider` (a shared reference, `Copy`): the
+    closure captures copies of them instead of references to them, and neither
+    is mutated. Same calls, same arguments, same results and errors.
+
+
+diff --git a/openmls/src/group/mls_group/commit_builder/external_commits.rs b/openmls/src/group/mls_group/commit_builder/external_commits.rs
+index 3b5e0a888..d924e8093 100644
+--- a/openmls/src/group/mls_group/commit_builder/external_commits.rs
++++ b/openmls/src/group/mls_group/commit_builder/external_commits.rs
+@@ -387,7 +387,10 @@ impl VerifiedExternalCommitBuilder {
+ 
+         let inline_proposals = inline_proposals
+             .chain(remove_proposal)
+-            .map(|p| {
++            // hax/aeneas: `move` (the captured `ciphersuite` and `provider`
++            // are `Copy`), so that the closure doesn't capture a reference to
++            // the `provider` reference (nested borrows).
++            .map(move |p| {
+                 QueuedProposal::from_proposal_and_sender(
+                     ciphersuite,
+                     provider.crypto(),

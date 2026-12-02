@@ -1,0 +1,327 @@
+    Aeneas limitation avoided: `Iterator::try_for_each` is excluded (Aeneas cannot
+    translate the signatures of the `try_*` iterator methods), so its callers fail
+    with "The body refers to items which are missing from the crate"
+    (the three `TryFrom<Extensions<AnyObject>>` impls of
+    `impl_from_extensions_validator!`, `PublicGroup::from_ratchet_tree` (four
+    calls) and its closures, `PublicGroup::validate_capabilities`).
+
+    This replaces the `try_for_each` calls with `for` loops returning the same
+    error at the same point (first failing element, same order, same `?`
+    conversions). The nested `try_for_each` of `PublicGroup::from_ratchet_tree`
+    (leaves; parents -> unmerged leaves -> intermediate nodes) become four private
+    helper functions with one loop each, called with `?` at the same place:
+    Charon nests sequential loops containing early returns, and Aeneas doesn't
+    support returns inside nested loops. The key sets are passed by mutable
+    reference, so the behaviour is unchanged. The final leaf validation of
+    `from_ratchet_tree` is a fifth helper (`validate_leaf_nodes`): inline, Aeneas
+    fails on it ("Internal error") and loses the whole function. The loop of
+    `validate_capabilities` stays in place; it uses `continue` for the
+    proposals that are neither adds nor updates and returns
+    `InsufficientCapabilities` on the first failing leaf node, as `map_err` + `?`
+    did.
+
+
+diff --git a/openmls/src/extensions/mod.rs b/openmls/src/extensions/mod.rs
+index 7d770453b..b517a1396 100644
+--- a/openmls/src/extensions/mod.rs
++++ b/openmls/src/extensions/mod.rs
+@@ -886,11 +886,13 @@ macro_rules! impl_from_extensions_validator {
+             type Error = $error;
+ 
+             fn try_from(value: Extensions<AnyObject>) -> Result<Self, $error> {
+-                value
+-                    .unique
+-                    .iter()
+-                    .map(|extension: &Extension| extension.extension_type())
+-                    .try_for_each(<$validator as ExtensionValidator>::validate_extension_type)?;
++                // A loop instead of `map(..).try_for_each(..)`: Aeneas doesn't
++                // support `Iterator::try_for_each`.
++                for extension in value.unique.iter() {
++                    <$validator as ExtensionValidator>::validate_extension_type(
++                        extension.extension_type(),
++                    )?;
++                }
+ 
+                 Ok(Extensions {
+                     unique: value.unique,
+diff --git a/openmls/src/group/public_group/mod.rs b/openmls/src/group/public_group/mod.rs
+index 557594939..8c65bf6b9 100644
+--- a/openmls/src/group/public_group/mod.rs
++++ b/openmls/src/group/public_group/mod.rs
+@@ -29,9 +29,9 @@ use crate::treesync::{node::parent_node::PlainUpdatePathNode, treekem::UpdatePat
+ use crate::{
+     binary_tree::{
+         array_representation::{direct_path, TreeSize},
+-        LeafNodeIndex,
++        LeafNodeIndex, ParentNodeIndex,
+     },
+-    ciphersuite::{hash_ref::ProposalRef, signable::Verifiable},
++    ciphersuite::{hash_ref::ProposalRef, signable::Verifiable, SignaturePublicKey},
+     error::LibraryError,
+     extensions::RequiredCapabilitiesExtension,
+     framing::{InterimTranscriptHashInput, Sender},
+@@ -48,6 +48,7 @@ use crate::{
+         node::{
+             encryption_keys::{EncryptionKey, EncryptionKeyPair},
+             leaf_node::LeafNode,
++            parent_node::ParentNode,
+         },
+         RatchetTree, RatchetTreeIn, TreeSync,
+     },
+@@ -207,81 +208,10 @@ impl PublicGroup {
+         // These checks only do those that don't need group context. We do the full
+         // checks later, but do these here to fail early in case of funny business
+         // https://validation.openmls.tech/#valn1407
+-        treesync.full_leaves().try_for_each(|(_, leaf_node)| {
+-            leaf_node.validate_locally()?;
+-
+-            // Check that no two nodes share a signature key.
+-            // https://validation.openmls.tech/#valn0111
+-            if !signature_keys.insert(leaf_node.signature_key()) {
+-                return Err(CreationFromExternalError::DuplicateSignatureKey);
+-            }
+-
+-            // Check that no two nodes share an encryption key.
+-            // https://validation.openmls.tech/#valn0112
+-            if !encryption_keys.insert(leaf_node.encryption_key()) {
+-                return Err(CreationFromExternalError::DuplicateEncryptionKey);
+-            }
+-
+-            Ok(())
+-        })?;
++        check_leaves_unique_keys(&treesync, &mut signature_keys, &mut encryption_keys)?;
+ 
+         // For each non-empty parent node and each entry in the node's unmerged_leaves field:
+-        treesync
+-            .full_parents()
+-            .try_for_each(|(parent_index, parent_node)| {
+-                // Check that no two nodes share an encryption key.
+-                // This is a bit stronger than what the spec requires: It requires that the encryption keys
+-                // in parent nodes and unmerged leaves must be unique. Here, we check that all encryption
+-                // keys (all leaf nodes, incl. unmerged and all parent nodes) are unique.
+-                //
+-                // https://validation.openmls.tech/#valn1410
+-                if !encryption_keys.insert(parent_node.encryption_key()) {
+-                    return Err(CreationFromExternalError::DuplicateEncryptionKey);
+-                }
+-
+-                parent_node
+-                    .unmerged_leaves()
+-                    .iter()
+-                    .try_for_each(|leaf_index| {
+-                        let path = direct_path(*leaf_index, treesync.tree_size());
+-
+-                        // https://validation.openmls.tech/#valn1408
+-                        // Verify that the entry represents a non-blank leaf node that is a descendant of the
+-                        // parent node.
+-                        let this_parent_offset = path
+-                            .iter()
+-                            .position(|x| x == &parent_index)
+-                            .ok_or(
+-                            CreationFromExternalError::<StorageError>::UnmergedLeafNotADescendant,
+-                        )?;
+-                        let path_leaf_to_this = &path[..this_parent_offset];
+-
+-
+-                        // https://validation.openmls.tech/#valn1409
+-                        // Verify that every non-blank intermediate node between the leaf node and the parent
+-                        // node also has an entry for the leaf node in its unmerged_leaves.
+-                        path_leaf_to_this
+-                            .iter()
+-                            .try_for_each(|intermediate_index| {
+-                                // None would be blank, and we don't care about those
+-                                if let Some(intermediate_node) = treesync
+-                                    .parent(*intermediate_index) {
+-                                    // The list of unmerged leaves is sorted,
+-                                    // which UnmergedLeaves enforces when it is
+-                                    // deserialized from the wire.
+-                                    if intermediate_node
+-                                        .unmerged_leaves()
+-                                        .binary_search(leaf_index)
+-                                        .is_err()
+-                                    {
+-                                        return Err(CreationFromExternalError::<StorageError>::IntermediateNodeMissingUnmergedLeaf);
+-                                    }
+-                                }
+-
+-                                Ok(())
+-                            })
+-                    })
+-            })?;
++        check_parents(&treesync, &mut encryption_keys)?;
+ 
+         // https://validation.openmls.tech/#valn1402
+         let group_info: GroupInfo = {
+@@ -328,12 +258,7 @@ impl PublicGroup {
+ 
+         // Fully check that the leaf nodes in the ratchet tree are valid
+         // https://validation.openmls.tech/#valn1407
+-        public_group
+-            .treesync
+-            .full_leaves()
+-            .try_for_each(|(_, leaf_node)| {
+-                public_group.validate_leaf_node(leaf_node, validate_lifetimes)
+-            })?;
++        validate_leaf_nodes(&public_group, validate_lifetimes)?;
+ 
+         Ok((public_group, group_info))
+     }
+@@ -471,6 +396,122 @@ impl PublicGroup {
+     }
+ }
+ 
++// The checks of [`PublicGroup::from_ratchet_tree`] on the leaves and parents of
++// the ratchet tree are loops in separate functions instead of (nested)
++// `try_for_each` closures: Aeneas doesn't support `Iterator::try_for_each`, nor
++// returns inside nested loops (Charon nests sequential loops containing early
++// returns), and fails on the final leaf validation loop when it is inline.
++
++/// Basic checks of the leaf nodes of `treesync` that don't need the group
++/// context, and uniqueness of their signature and encryption keys.
++fn check_leaves_unique_keys<'a, StorageError>(
++    treesync: &'a TreeSync,
++    signature_keys: &mut HashSet<&'a SignaturePublicKey>,
++    encryption_keys: &mut HashSet<&'a EncryptionKey>,
++) -> Result<(), CreationFromExternalError<StorageError>> {
++    for (_, leaf_node) in treesync.full_leaves() {
++        leaf_node.validate_locally()?;
++
++        // Check that no two nodes share a signature key.
++        // https://validation.openmls.tech/#valn0111
++        if !signature_keys.insert(leaf_node.signature_key()) {
++            return Err(CreationFromExternalError::DuplicateSignatureKey);
++        }
++
++        // Check that no two nodes share an encryption key.
++        // https://validation.openmls.tech/#valn0112
++        if !encryption_keys.insert(leaf_node.encryption_key()) {
++            return Err(CreationFromExternalError::DuplicateEncryptionKey);
++        }
++    }
++    Ok(())
++}
++
++/// Full validation of the leaf nodes of the tree of `public_group`.
++fn validate_leaf_nodes<StorageError>(
++    public_group: &PublicGroup,
++    validate_lifetimes: LeafNodeLifetimePolicy,
++) -> Result<(), CreationFromExternalError<StorageError>> {
++    for (_, leaf_node) in public_group.treesync.full_leaves() {
++        public_group.validate_leaf_node(leaf_node, validate_lifetimes)?;
++    }
++    Ok(())
++}
++
++/// Checks of the non-empty parent nodes of `treesync`: uniqueness of their
++/// encryption keys and validity of their unmerged leaves.
++fn check_parents<'a, StorageError>(
++    treesync: &'a TreeSync,
++    encryption_keys: &mut HashSet<&'a EncryptionKey>,
++) -> Result<(), CreationFromExternalError<StorageError>> {
++    for (parent_index, parent_node) in treesync.full_parents() {
++        // Check that no two nodes share an encryption key.
++        // This is a bit stronger than what the spec requires: It requires that the encryption keys
++        // in parent nodes and unmerged leaves must be unique. Here, we check that all encryption
++        // keys (all leaf nodes, incl. unmerged and all parent nodes) are unique.
++        //
++        // https://validation.openmls.tech/#valn1410
++        if !encryption_keys.insert(parent_node.encryption_key()) {
++            return Err(CreationFromExternalError::DuplicateEncryptionKey);
++        }
++
++        check_unmerged_leaves(treesync, parent_index, parent_node)?;
++    }
++    Ok(())
++}
++
++/// Checks of the unmerged leaves of the parent node `parent_node` at
++/// `parent_index`.
++fn check_unmerged_leaves<StorageError>(
++    treesync: &TreeSync,
++    parent_index: ParentNodeIndex,
++    parent_node: &ParentNode,
++) -> Result<(), CreationFromExternalError<StorageError>> {
++    for leaf_index in parent_node.unmerged_leaves().iter() {
++        let path = direct_path(*leaf_index, treesync.tree_size());
++
++        // https://validation.openmls.tech/#valn1408
++        // Verify that the entry represents a non-blank leaf node that is a descendant of the
++        // parent node.
++        let this_parent_offset = path
++            .iter()
++            .position(|x| x == &parent_index)
++            .ok_or(CreationFromExternalError::<StorageError>::UnmergedLeafNotADescendant)?;
++        let path_leaf_to_this = &path[..this_parent_offset];
++
++        // https://validation.openmls.tech/#valn1409
++        // Verify that every non-blank intermediate node between the leaf node and the parent
++        // node also has an entry for the leaf node in its unmerged_leaves.
++        check_intermediate_unmerged_leaves(treesync, path_leaf_to_this, leaf_index)?;
++    }
++    Ok(())
++}
++
++/// Check that the non-blank nodes of `path_leaf_to_this` have `leaf_index` in
++/// their unmerged leaves.
++fn check_intermediate_unmerged_leaves<StorageError>(
++    treesync: &TreeSync,
++    path_leaf_to_this: &[ParentNodeIndex],
++    leaf_index: &LeafNodeIndex,
++) -> Result<(), CreationFromExternalError<StorageError>> {
++    for intermediate_index in path_leaf_to_this.iter() {
++        // None would be blank, and we don't care about those
++        if let Some(intermediate_node) = treesync.parent(*intermediate_index) {
++            // The list of unmerged leaves is sorted,
++            // which UnmergedLeaves enforces when it is
++            // deserialized from the wire.
++            if intermediate_node
++                .unmerged_leaves()
++                .binary_search(leaf_index)
++                .is_err()
++            {
++                return Err(CreationFromExternalError::IntermediateNodeMissingUnmergedLeaf);
++            }
++        }
++    }
++    Ok(())
++}
++
+ // Getters
+ impl PublicGroup {
+     /// Get the ciphersuite.
+diff --git a/openmls/src/group/public_group/validation.rs b/openmls/src/group/public_group/validation.rs
+index d6d7e63f0..3b9c634b4 100644
+--- a/openmls/src/group/public_group/validation.rs
++++ b/openmls/src/group/public_group/validation.rs
+@@ -362,17 +362,20 @@ impl PublicGroup {
+         //   members.
+ 
+         // Extract the leaf nodes from the add & update proposals and validate them
+-        proposal_queue
+-            .queued_proposals()
+-            .filter_map(|p| match p.proposal() {
+-                Proposal::Add(add_proposal) => Some(add_proposal.key_package().leaf_node()),
+-                Proposal::Update(update_proposal) => Some(update_proposal.leaf_node()),
+-                _ => None,
+-            })
+-            .try_for_each(|leaf_node| {
+-                self.validate_leaf_node_capabilities(leaf_node)
+-                    .map_err(|_| ProposalValidationError::InsufficientCapabilities)
+-            })
++        //
++        // (A loop instead of `filter_map(..).try_for_each(..)`: Aeneas doesn't
++        // support `Iterator::try_for_each`.)
++        for p in proposal_queue.queued_proposals() {
++            let leaf_node = match p.proposal() {
++                Proposal::Add(add_proposal) => add_proposal.key_package().leaf_node(),
++                Proposal::Update(update_proposal) => update_proposal.leaf_node(),
++                _ => continue,
++            };
++            if self.validate_leaf_node_capabilities(leaf_node).is_err() {
++                return Err(ProposalValidationError::InsufficientCapabilities);
++            }
++        }
++        Ok(())
+     }
+ 
+     /// Checks whether `key_package` is eligible to be added to this group

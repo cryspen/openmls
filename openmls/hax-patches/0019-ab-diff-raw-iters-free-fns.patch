@@ -1,0 +1,176 @@
+    Aeneas limitation avoided: failed loop joins ("Unimplemented", "Internal
+    error") in the loops over `AbDiff::leaves()`:
+    `TreeSyncDiff::rightmost_full_leaf` and `TreeSyncDiff::free_leaf_index`.
+
+    `AbDiff::raw_leaves` / `raw_parents` are associated functions of
+    `impl AbDiff<'_, L, P>`. The closures they define (`cmp`, and the `map`
+    closures) therefore have the anonymous impl lifetime as a region parameter.
+    This region appears in the type of the returned `SortedIter<..., closure<'_, ..>>`
+    but in none of its values (the closures capture nothing). Aeneas instantiates
+    it with a fresh region at every call to `next` in the loop, and the loop join
+    fails. As free functions, the closures have no lifetime parameter at all (or
+    only `'a` of the inputs), and the loops translate.
+
+    The patch moves `raw_parents` and `raw_leaves` out of the impl, unchanged
+    (same bodies, explicit `L`/`P` generics with the same bounds), and updates
+    the 4 call sites (`AbDiff::leaves`/`parents`, `StagedAbDiff::leaves`/`parents`).
+    Behaviour is unchanged.
+
+
+diff --git a/openmls/src/binary_tree/array_representation/diff.rs b/openmls/src/binary_tree/array_representation/diff.rs
+index 53a8111ce..3eb61df91 100644
+--- a/openmls/src/binary_tree/array_representation/diff.rs
++++ b/openmls/src/binary_tree/array_representation/diff.rs
+@@ -78,7 +78,7 @@ impl<L: Clone + Debug + Default, P: Clone + Debug + Default> StagedAbDiff<L, P>
+         &'a self,
+         original_tree: &'a ABinaryTree<L, P>,
+     ) -> impl Iterator<Item = (LeafNodeIndex, &'a L)> {
+-        AbDiff::raw_leaves(
++        raw_leaves(
+             original_tree,
+             &self.leaf_diff,
+             self.size.leaf_count() as usize,
+@@ -91,7 +91,7 @@ impl<L: Clone + Debug + Default, P: Clone + Debug + Default> StagedAbDiff<L, P>
+         &'a self,
+         original_tree: &'a ABinaryTree<L, P>,
+     ) -> impl Iterator<Item = (ParentNodeIndex, &'a P)> {
+-        AbDiff::raw_parents(
++        raw_parents(
+             original_tree,
+             &self.parent_diff,
+             self.size.parent_count() as usize,
+@@ -195,62 +195,10 @@ impl<L: Clone + Debug + Default, P: Clone + Debug + Default> AbDiff<'_, L, P> {
+         self.parent_diff.insert(parent_index, node);
+     }
+ 
+-    /// Returns an iterator over a tuple of the parent index and a reference to a
+-    /// node, sorted according to their position in the tree from left to right.
+-    fn raw_parents<'a>(
+-        original_tree: &'a ABinaryTree<L, P>,
+-        parent_diff: &'a BTreeMap<ParentNodeIndex, P>,
+-        parent_count: usize,
+-    ) -> impl Iterator<Item = (ParentNodeIndex, &'a P)> {
+-        let original_parents = original_tree.parents().peekable();
+-        let diff_parents = parent_diff
+-            .iter()
+-            .map(|(index, parent)| (*index, parent))
+-            .peekable();
+-
+-        // Combine the original parents with the parents from the diff. Since
+-        // both iterators are sorted, we can just iterate over them and don't
+-        // need additional sorting. If one of the iterators is exhausted, we
+-        // just add the remaining parents from the other iterator. We also make
+-        // sure that we don't add parents from the original parents that are
+-        // also in the diff.
+-
+-        // We only compare indices, not the actual parents
+-        let cmp = |&(x, _): &(ParentNodeIndex, &P)| x;
+-
+-        sorted_iter(diff_parents, original_parents, cmp, parent_count)
+-    }
+-
+-    /// Returns an iterator over a tuple of the leaf index and a reference to a
+-    /// leaf, sorted according to their position in the tree from left to right.
+-    fn raw_leaves<'a>(
+-        original_tree: &'a ABinaryTree<L, P>,
+-        leaf_diff: &'a BTreeMap<LeafNodeIndex, L>,
+-        leaf_count: usize,
+-    ) -> impl Iterator<Item = (LeafNodeIndex, &'a L)> {
+-        let original_leaves = original_tree.leaves().peekable();
+-        let diff_leaves = leaf_diff
+-            .iter()
+-            .map(|(index, leaf)| (*index, leaf))
+-            .peekable();
+-
+-        // Combine the original leaves with the leaves from the diff. Since both
+-        // iterators are sorted, we can just iterate over them and don't need
+-        // additional sorting. If one of the iterators is exhausted, we just add
+-        // the remaining leaves from the other iterator. We also make sure that
+-        // we don't add leaves from the original leaves that are also in the
+-        // diff.
+-
+-        // We only compare indices, not the actual leaves
+-        let cmp = |&(x, _): &(LeafNodeIndex, &L)| x;
+-
+-        sorted_iter(diff_leaves, original_leaves, cmp, leaf_count)
+-    }
+-
+     /// Returns an iterator over a tuple of the leaf index and a reference to a
+     /// leaf, sorted according to their position in the tree from left to right.
+     pub(crate) fn leaves(&self) -> impl Iterator<Item = (LeafNodeIndex, &L)> {
+-        Self::raw_leaves(
++        raw_leaves(
+             self.original_tree,
+             &self.leaf_diff,
+             self.leaf_count() as usize,
+@@ -260,7 +208,7 @@ impl<L: Clone + Debug + Default, P: Clone + Debug + Default> AbDiff<'_, L, P> {
+     /// Returns an iterator over a tuple of the parent index and a reference to a
+     /// node, sorted according to their position in the tree from left to right.
+     pub(crate) fn parents(&self) -> impl Iterator<Item = (ParentNodeIndex, &P)> {
+-        Self::raw_parents(
++        raw_parents(
+             self.original_tree,
+             &self.parent_diff,
+             self.parent_count() as usize,
+@@ -454,3 +402,61 @@ pub(crate) enum ABinaryTreeDiffError {
+     #[error(transparent)]
+     ABinaryTreeError(#[from] ABinaryTreeError),
+ }
++
++// `raw_parents` and `raw_leaves` are free functions rather than associated
++// functions of `AbDiff<'_, L, P>` for the aeneas extraction: the closures they
++// define would otherwise have the (unused) lifetime of the impl as a region
++// parameter, which appears in the type of the returned iterators but in none
++// of their values, and makes aeneas fail on the loops over these iterators.
++
++/// Returns an iterator over a tuple of the parent index and a reference to a
++/// node, sorted according to their position in the tree from left to right.
++fn raw_parents<'a, L: Clone + Debug + Default, P: Clone + Debug + Default>(
++    original_tree: &'a ABinaryTree<L, P>,
++    parent_diff: &'a BTreeMap<ParentNodeIndex, P>,
++    parent_count: usize,
++) -> impl Iterator<Item = (ParentNodeIndex, &'a P)> {
++    let original_parents = original_tree.parents().peekable();
++    let diff_parents = parent_diff
++        .iter()
++        .map(|(index, parent)| (*index, parent))
++        .peekable();
++
++    // Combine the original parents with the parents from the diff. Since
++    // both iterators are sorted, we can just iterate over them and don't
++    // need additional sorting. If one of the iterators is exhausted, we
++    // just add the remaining parents from the other iterator. We also make
++    // sure that we don't add parents from the original parents that are
++    // also in the diff.
++
++    // We only compare indices, not the actual parents
++    let cmp = |&(x, _): &(ParentNodeIndex, &P)| x;
++
++    sorted_iter(diff_parents, original_parents, cmp, parent_count)
++}
++
++/// Returns an iterator over a tuple of the leaf index and a reference to a
++/// leaf, sorted according to their position in the tree from left to right.
++fn raw_leaves<'a, L: Clone + Debug + Default, P: Clone + Debug + Default>(
++    original_tree: &'a ABinaryTree<L, P>,
++    leaf_diff: &'a BTreeMap<LeafNodeIndex, L>,
++    leaf_count: usize,
++) -> impl Iterator<Item = (LeafNodeIndex, &'a L)> {
++    let original_leaves = original_tree.leaves().peekable();
++    let diff_leaves = leaf_diff
++        .iter()
++        .map(|(index, leaf)| (*index, leaf))
++        .peekable();
++
++    // Combine the original leaves with the leaves from the diff. Since both
++    // iterators are sorted, we can just iterate over them and don't need
++    // additional sorting. If one of the iterators is exhausted, we just add
++    // the remaining leaves from the other iterator. We also make sure that
++    // we don't add leaves from the original leaves that are also in the
++    // diff.
++
++    // We only compare indices, not the actual leaves
++    let cmp = |&(x, _): &(LeafNodeIndex, &L)| x;
++
++    sorted_iter(diff_leaves, original_leaves, cmp, leaf_count)
++}

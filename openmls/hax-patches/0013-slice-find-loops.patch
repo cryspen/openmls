@@ -1,0 +1,277 @@
+    Aeneas limitation avoided: "Unimplemented: found an occurrence of a lifetime
+    constraint relating a higher-ranked lifetime to a free lifetime"
+    (`Iterator::find` of `core::slice::Iter` / `IterMut`, rejected on purpose by
+    Aeneas), and the resulting "The signature of the function called here could
+    not be translated" in its callers.
+
+    The slice iterators implement `find` themselves (`core/src/slice/iter/macros.rs`),
+    with the predicate `P: FnMut(&Self::Item) -> bool`, i.e.
+    `for<'b> FnMut(&'b &'a T) -> bool`: the higher-ranked `'b` is constrained by
+    the free `'a`. The default `Iterator::find` (used by adapters such as `Rev`,
+    `Filter`, `Enumerate`) is not affected.
+
+    This replaces each `.iter().find(..)` on a slice with a `for` loop returning the
+    first match (same element, same order):
+    - `Extensions::find_by_type` and `Welcome::find_encrypted_group_secret`,
+      `ResumptionPskStore::get`: loop in place (the whole function body);
+    - `MlsGroup::create_group_context_ext_proposal`: calls
+      `Extensions::find_by_type(ExtensionType::RequiredCapabilities)` (made
+      `pub(crate)`), which is the same search;
+    - `TreeSyncDiff::decryption_key`, `TreeSyncDiff::verify_parent_hashes`,
+      `finish_processed_welcome`: private helper functions with one loop each
+      (`find_owned_keypair`, `resolution_has_parent_hash`,
+      `find_resumption_psk_id`), since these functions contain other loops (Aeneas
+      doesn't support returns inside nested loops). `verify_parent_hashes` only
+      used `is_none` / `is_some` of the search results, so the helper returns a
+      `bool`; the parent hash is passed as `&[u8]` (same byte comparison).
+      In `find_resumption_psk_id`, the `matches!(.., Psk::Resumption(r) if ..)`
+      predicate is an `if let` + `if` (same short-circuit order): Aeneas fails
+      to join the loop contexts with the match guard ("Could not match the
+      contexts").
+    Behaviour is unchanged.
+
+
+diff --git a/openmls/src/extensions/mod.rs b/openmls/src/extensions/mod.rs
+index b517a1396..03b0f6078 100644
+--- a/openmls/src/extensions/mod.rs
++++ b/openmls/src/extensions/mod.rs
+@@ -690,10 +690,16 @@ impl ExtensionValidator for LeafNode {
+ }
+ 
+ impl<T> Extensions<T> {
+-    fn find_by_type(&self, extension_type: ExtensionType) -> Option<&Extension> {
+-        self.unique
+-            .iter()
+-            .find(|ext| ext.extension_type() == extension_type)
++    /// Returns the first extension of type `extension_type`, if any.
++    // A loop instead of `iter().find(..)`: Aeneas can't translate the signature
++    // of `Iterator::find` for slice iterators.
++    pub(crate) fn find_by_type(&self, extension_type: ExtensionType) -> Option<&Extension> {
++        for ext in self.unique.iter() {
++            if ext.extension_type() == extension_type {
++                return Some(ext);
++            }
++        }
++        None
+     }
+ 
+     /// Get a reference to the [`ApplicationIdExtension`] if there is any.
+diff --git a/openmls/src/group/mls_group/creation.rs b/openmls/src/group/mls_group/creation.rs
+index 77a628b9b..a6ee8187d 100644
+--- a/openmls/src/group/mls_group/creation.rs
++++ b/openmls/src/group/mls_group/creation.rs
+@@ -1096,6 +1096,26 @@ async fn decrypt_group_secrets<Provider: OpenMlsProvider>(
+     Ok((resumption_psk_store, key_material, group_secrets))
+ }
+ 
++/// Returns the first resumption PSK id of `psk_ids` with usage `usage`, group
++/// id `group_id` and epoch `epoch`, if any.
++// A loop in a separate function instead of `iter().find(..)`: Aeneas can't
++// translate the signature of `Iterator::find` for slice iterators.
++fn find_resumption_psk_id<'a>(
++    psk_ids: &'a [PreSharedKeyId],
++    usage: ResumptionPskUsage,
++    group_id: &GroupId,
++    epoch: GroupEpoch,
++) -> Option<&'a PreSharedKeyId> {
++    for id in psk_ids.iter() {
++        if let Psk::Resumption(r) = id.psk() {
++            if r.usage() == usage && r.psk_group_id() == group_id && r.psk_epoch() == epoch {
++                return Some(id);
++            }
++        }
++    }
++    None
++}
++
+ /// Finish processing a `Welcome` from its already-decrypted `GroupSecrets`.
+ ///
+ /// This is the second half of welcome processing (the tail of
+@@ -1122,12 +1142,12 @@ async fn finish_processed_welcome<Provider: OpenMlsProvider>(
+                 // When joining a subgroup branch, the branch resumption
+                 // PSK carried in the Welcome must reference the same parent group and
+                 // epoch the receiver is branching from.
+-                let parent_psk_id = group_secrets.psks.iter().find(|id| {
+-                    matches!(id.psk(), Psk::Resumption(r) if r.usage() == ResumptionPskUsage::Branch
+-                            && r.psk_group_id() == branch_info.group_id()
+-                            && r.psk_epoch() == branch_info.epoch()
+-                    )
+-                });
++                let parent_psk_id = find_resumption_psk_id(
++                    &group_secrets.psks,
++                    ResumptionPskUsage::Branch,
++                    branch_info.group_id(),
++                    branch_info.epoch(),
++                );
+                 if let Some(psk_id) = parent_psk_id {
+                     Some((psk_id, branch_info.resumption_psk_secret().clone()))
+                 } else {
+@@ -1136,12 +1156,12 @@ async fn finish_processed_welcome<Provider: OpenMlsProvider>(
+             }
+             ResumptionInfo::ReInit(reinit_info) => {
+                 // When joining a reinit, the resumption psk must match the `group_id` and final epoch of the old group.
+-                let predecessor_psk_id = group_secrets.psks.iter().find(|id| {
+-                    matches!(id.psk(), Psk::Resumption(r) if r.usage() == ResumptionPskUsage::Reinit
+-                        && r.psk_group_id() == reinit_info.old_group_id()
+-                        && r.psk_epoch() == reinit_info.old_group_epoch()
+-                    )
+-                });
++                let predecessor_psk_id = find_resumption_psk_id(
++                    &group_secrets.psks,
++                    ResumptionPskUsage::Reinit,
++                    reinit_info.old_group_id(),
++                    reinit_info.old_group_epoch(),
++                );
+                 if let Some(psk_id) = predecessor_psk_id {
+                     Some((psk_id, reinit_info.resumption_psk_secret().clone()))
+                 } else {
+diff --git a/openmls/src/group/mls_group/mod.rs b/openmls/src/group/mls_group/mod.rs
+index 638d0d94c..102ae9549 100644
+--- a/openmls/src/group/mls_group/mod.rs
++++ b/openmls/src/group/mls_group/mod.rs
+@@ -802,9 +802,7 @@ impl MlsGroup {
+     ) -> Result<AuthenticatedContent, CreateGroupContextExtProposalError<Provider::StorageError>>
+     {
+         // Ensure that the group supports all the extensions that are wanted.
+-        let required_extension = extensions
+-            .iter()
+-            .find(|extension| extension.extension_type() == ExtensionType::RequiredCapabilities);
++        let required_extension = extensions.find_by_type(ExtensionType::RequiredCapabilities);
+         if let Some(required_extension) = required_extension {
+             let required_capabilities = required_extension.as_required_capabilities_extension()?;
+             // Ensure we support all the capabilities.
+diff --git a/openmls/src/messages/mod.rs b/openmls/src/messages/mod.rs
+index afc4b448e..4e5500a22 100644
+--- a/openmls/src/messages/mod.rs
++++ b/openmls/src/messages/mod.rs
+@@ -97,9 +97,14 @@ impl Welcome {
+         &self,
+         hash_ref: HashReference,
+     ) -> Option<&EncryptedGroupSecrets> {
+-        self.secrets()
+-            .iter()
+-            .find(|egs| hash_ref == egs.new_member())
++        // A loop instead of `iter().find(..)`: Aeneas can't translate the
++        // signature of `Iterator::find` for slice iterators.
++        for egs in self.secrets().iter() {
++            if hash_ref == egs.new_member() {
++                return Some(egs);
++            }
++        }
++        None
+     }
+ 
+     /// Returns a reference to the ciphersuite in this Welcome message.
+diff --git a/openmls/src/schedule/psk.rs b/openmls/src/schedule/psk.rs
+index 1779e515c..70511bb76 100644
+--- a/openmls/src/schedule/psk.rs
++++ b/openmls/src/schedule/psk.rs
+@@ -694,10 +694,14 @@ pub mod store {
+         /// Searches an entry for a given epoch number and if found, returns the
+         /// corresponding resumption psk.
+         pub(crate) fn get(&self, epoch: GroupEpoch) -> Option<&ResumptionPskSecret> {
+-            self.resumption_psk
+-                .iter()
+-                .find(|&(e, _s)| e == &epoch)
+-                .map(|(_e, s)| s)
++            // A loop instead of `iter().find(..)`: Aeneas can't translate the
++            // signature of `Iterator::find` for slice iterators.
++            for (e, s) in self.resumption_psk.iter() {
++                if e == &epoch {
++                    return Some(s);
++                }
++            }
++            None
+         }
+     }
+ 
+diff --git a/openmls/src/treesync/diff.rs b/openmls/src/treesync/diff.rs
+index 3fcae0022..fdaa75b38 100644
+--- a/openmls/src/treesync/diff.rs
++++ b/openmls/src/treesync/diff.rs
+@@ -735,26 +735,16 @@ impl TreeSyncDiff<'_> {
+                 let right_resolution = self.resolution(right_child, &exclusion_list);
+ 
+                 // Find parent hash in the left resolution.
+-                let left_descendant = left_resolution.iter().find(|(_, node)| match node {
+-                    NodeReference::Leaf(leaf) => leaf
+-                        .parent_hash()
+-                        .map(|parent_hash| parent_hash == parent_hash_left)
+-                        .unwrap_or(false),
+-                    NodeReference::Parent(parent) => parent.parent_hash() == parent_hash_left,
+-                });
++                let left_descendant =
++                    resolution_has_parent_hash(&left_resolution, &parent_hash_left);
+ 
+                 // Find parent hash in the right resolution.
+-                let right_descendant = right_resolution.iter().find(|(_, node)| match node {
+-                    NodeReference::Leaf(leaf) => leaf
+-                        .parent_hash()
+-                        .map(|parent_hash| parent_hash == parent_hash_right)
+-                        .unwrap_or(false),
+-                    NodeReference::Parent(parent) => parent.parent_hash() == parent_hash_right,
+-                });
++                let right_descendant =
++                    resolution_has_parent_hash(&right_resolution, &parent_hash_right);
+ 
+                 // If one of the parent hashes is in the resolution of the
+                 // other child, the parent hash is valid.
+-                if left_descendant.is_none() ^ right_descendant.is_some() {
++                if !left_descendant ^ right_descendant {
+                     return Err(TreeSyncParentHashError::InvalidParentHash);
+                 }
+             }
+@@ -880,10 +870,7 @@ impl TreeSyncDiff<'_> {
+             .iter()
+             .enumerate()
+             .find_map(|(position, pk)| {
+-                owned_keys
+-                    .iter()
+-                    .find(|&owned_keypair| owned_keypair.public_key() == pk)
+-                    .map(|keypair| (keypair, position))
++                find_owned_keypair(owned_keys, pk).map(|keypair| (keypair, position))
+             })
+         {
+             debug!("Found fitting keypair in the filtered resolution:");
+@@ -1043,3 +1030,41 @@ fn common_prefix(x_path: &[ParentNodeIndex], y_path: &[ParentNodeIndex]) -> Vec<
+ 
+     common_path
+ }
++
++// The searches in [`TreeSyncDiff::decryption_key`] and
++// [`TreeSyncDiff::verify_parent_hashes`] are loops in separate functions instead
++// of `iter().find(..)`: Aeneas can't translate the signature of `Iterator::find`
++// for slice iterators, nor returns inside nested loops.
++
++/// Returns the first key pair of `owned_keys` with public key `pk`, if any.
++fn find_owned_keypair<'k, 'a>(
++    owned_keys: &'k [&'a EncryptionKeyPair],
++    pk: &EncryptionKey,
++) -> Option<&'k &'a EncryptionKeyPair> {
++    for owned_keypair in owned_keys.iter() {
++        if owned_keypair.public_key() == pk {
++            return Some(owned_keypair);
++        }
++    }
++    None
++}
++
++/// Returns whether a node of `resolution` has parent hash `parent_hash`.
++fn resolution_has_parent_hash(
++    resolution: &[(TreeNodeIndex, NodeReference<'_>)],
++    parent_hash: &[u8],
++) -> bool {
++    for (_, node) in resolution.iter() {
++        let found = match node {
++            NodeReference::Leaf(leaf) => match leaf.parent_hash() {
++                Some(leaf_parent_hash) => leaf_parent_hash == parent_hash,
++                None => false,
++            },
++            NodeReference::Parent(parent) => parent.parent_hash() == parent_hash,
++        };
++        if found {
++            return true;
++        }
++    }
++    false
++}

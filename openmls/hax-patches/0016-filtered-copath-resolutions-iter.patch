@@ -1,0 +1,52 @@
+    Aeneas limitation avoided: "Found a case of unsupported nested borrows"
+    (TreeSyncDiff::filtered_copath_resolutions).
+
+    The loop accumulates `Vec<Vec<(TreeNodeIndex, NodeReference<'_>)>>`, i.e.
+    borrows nested in the loop state, and the Aeneas loop fixed point fails.
+
+    This writes the function with map/filter/map/collect over the copath: same
+    order, same elements, same filtering. Behaviour is unchanged.
+
+
+diff --git a/openmls/src/treesync/diff.rs b/openmls/src/treesync/diff.rs
+index cc1ecfdf5..9602598cc 100644
+--- a/openmls/src/treesync/diff.rs
++++ b/openmls/src/treesync/diff.rs
+@@ -650,11 +650,17 @@ impl TreeSyncDiff<'_> {
+             return vec![];
+         }
+ 
+-        let mut copath_resolutions = Vec::new();
+-        for node_index in self.diff.copath(leaf_index) {
+-            let resolution = self.resolution(node_index, &HashSet::new());
+-            if !resolution.is_empty() {
+-                let filtered_resolution = resolution
++        // hax/aeneas: written with iterator adaptors rather than a `for` loop
++        // accumulating the resolutions: the loop state would contain borrows
++        // (`NodeReference<'_>`) nested in a vector, which the aeneas loop
++        // fixed point does not support.
++        self.diff
++            .copath(leaf_index)
++            .into_iter()
++            .map(|node_index| self.resolution(node_index, &HashSet::new()))
++            .filter(|resolution| !resolution.is_empty())
++            .map(|resolution| {
++                resolution
+                     .into_iter()
+                     .filter_map(|(index, node)| {
+                         if let TreeNodeIndex::Leaf(leaf_index) = index {
+@@ -667,11 +673,9 @@ impl TreeSyncDiff<'_> {
+                             Some((index, node))
+                         }
+                     })
+-                    .collect();
+-                copath_resolutions.push(filtered_resolution);
+-            }
+-        }
+-        copath_resolutions
++                    .collect()
++            })
++            .collect()
+     }
+ 
+     /// Verify the parent hashes of all parent nodes in the tree.

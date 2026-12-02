@@ -1,0 +1,1783 @@
+    Limitation avoided: aeneas cannot give a generic function a backward
+    function when it is instantiated with G = &mut MlsGroup. The concrete
+    &mut MlsGroup impls (branch, propose_*, ...) called the generic-G methods
+    (new, into_stage, replace_stage, take_stage, map_stage, load_psks, build,
+    build_with_new_signer, build_internal, ...), giving "expected a product
+    type" in the extracted Lean.
+
+    Changed: the three generic impl blocks of CommitBuilder
+    (commit_builder.rs) are now macro_rules! instantiated for the only two G
+    used in the crate, &'a mut MlsGroup and MlsGroup. Method bodies are
+    unchanged except that group.borrow()/borrow_mut() became the free helpers
+    group_ref/group_mut (identity functions via deref coercion). The struct
+    and its BorrowMut bound are unchanged.
+
+    Behaviour is the same: same methods, same code, monomorphised by hand;
+    Borrow::borrow on G is the identity reborrow for both instances.
+
+
+diff --git a/openmls/src/group/mls_group/commit_builder.rs b/openmls/src/group/mls_group/commit_builder.rs
+index 3f8d6e74e..f8bec276e 100644
+--- a/openmls/src/group/mls_group/commit_builder.rs
++++ b/openmls/src/group/mls_group/commit_builder.rs
+@@ -245,68 +245,87 @@ pub struct CommitBuilder<'a, T, G: BorrowMut<MlsGroup> = &'a mut MlsGroup> {
+     pd: PhantomData<&'a ()>,
+ }
+ 
+-impl<'a, T, G: BorrowMut<MlsGroup>> CommitBuilder<'a, T, G> {
+-    pub(crate) fn replace_stage<NextStage>(
+-        self,
+-        next_stage: NextStage,
+-    ) -> (T, CommitBuilder<'a, NextStage, G>) {
+-        self.map_stage(|prev_stage| (prev_stage, next_stage))
+-    }
++/// Shared access to the group held by a [`CommitBuilder`]. Works for both `MlsGroup` and
++/// `&mut MlsGroup` (deref coercion), without going through the `Borrow` trait.
++fn group_ref(group: &MlsGroup) -> &MlsGroup {
++    group
++}
+ 
+-    pub(crate) fn into_stage<NextStage>(
+-        self,
+-        next_stage: NextStage,
+-    ) -> CommitBuilder<'a, NextStage, G> {
+-        self.replace_stage(next_stage).1
+-    }
++/// Exclusive access to the group held by a [`CommitBuilder`], see [`group_ref`].
++#[cfg(feature = "virtual-clients-draft")]
++fn group_mut(group: &mut MlsGroup) -> &mut MlsGroup {
++    group
++}
+ 
+-    fn take_stage(self) -> (T, CommitBuilder<'a, (), G>) {
+-        self.replace_stage(())
+-    }
++macro_rules! impl_commit_builder_any_stage {
++    ($lt:lifetime, $G:ty) => {
++        impl<$lt, T> CommitBuilder<$lt, T, $G> {
++            pub(crate) fn replace_stage<NextStage>(
++                self,
++                next_stage: NextStage,
++            ) -> (T, CommitBuilder<$lt, NextStage, $G>) {
++                self.map_stage(|prev_stage| (prev_stage, next_stage))
++            }
+ 
+-    fn map_stage<NextStage, Aux, F: FnOnce(T) -> (Aux, NextStage)>(
+-        self,
+-        f: F,
+-    ) -> (Aux, CommitBuilder<'a, NextStage, G>) {
+-        let Self {
+-            group,
+-            stage,
+-            #[cfg(feature = "virtual-clients-draft")]
+-            vc_loaded,
+-            #[cfg(feature = "virtual-clients-draft")]
+-            vc_new_derivation_epoch,
+-            pd: PhantomData,
+-        } = self;
++            pub(crate) fn into_stage<NextStage>(
++                self,
++                next_stage: NextStage,
++            ) -> CommitBuilder<$lt, NextStage, $G> {
++                self.replace_stage(next_stage).1
++            }
+ 
+-        let (aux, stage) = f(stage);
++            fn take_stage(self) -> (T, CommitBuilder<$lt, (), $G>) {
++                self.replace_stage(())
++            }
+ 
+-        (
+-            aux,
+-            CommitBuilder {
+-                group,
+-                stage,
+-                #[cfg(feature = "virtual-clients-draft")]
+-                vc_loaded,
+-                #[cfg(feature = "virtual-clients-draft")]
+-                vc_new_derivation_epoch,
+-                pd: PhantomData,
+-            },
+-        )
+-    }
++            fn map_stage<NextStage, Aux, F: FnOnce(T) -> (Aux, NextStage)>(
++                self,
++                f: F,
++            ) -> (Aux, CommitBuilder<$lt, NextStage, $G>) {
++                let Self {
++                    group,
++                    stage,
++                    #[cfg(feature = "virtual-clients-draft")]
++                    vc_loaded,
++                    #[cfg(feature = "virtual-clients-draft")]
++                    vc_new_derivation_epoch,
++                    pd: PhantomData,
++                } = self;
++
++                let (aux, stage) = f(stage);
+ 
+-    #[cfg(feature = "fork-resolution")]
+-    pub(crate) fn stage(&self) -> &T {
+-        &self.stage
+-    }
++                (
++                    aux,
++                    CommitBuilder {
++                        group,
++                        stage,
++                        #[cfg(feature = "virtual-clients-draft")]
++                        vc_loaded,
++                        #[cfg(feature = "virtual-clients-draft")]
++                        vc_new_derivation_epoch,
++                        pd: PhantomData,
++                    },
++                )
++            }
+ 
+-    /// Returns the [`EpochId`] of the derivation epoch this commit acts from,
+-    /// or `None` if no virtual-clients material was loaded.
+-    #[cfg(feature = "virtual-clients-draft")]
+-    pub fn vc_epoch_id(&self) -> Option<&EpochId> {
+-        self.vc_loaded.as_ref().map(|loaded| &loaded.epoch_id)
+-    }
++            #[cfg(feature = "fork-resolution")]
++            pub(crate) fn stage(&self) -> &T {
++                &self.stage
++            }
++
++            /// Returns the [`EpochId`] of the derivation epoch this commit acts from,
++            /// or `None` if no virtual-clients material was loaded.
++            #[cfg(feature = "virtual-clients-draft")]
++            pub fn vc_epoch_id(&self) -> Option<&EpochId> {
++                self.vc_loaded.as_ref().map(|loaded| &loaded.epoch_id)
++            }
++        }
++    };
+ }
+ 
++impl_commit_builder_any_stage!('a, &'a mut MlsGroup);
++impl_commit_builder_any_stage!('a, MlsGroup);
++
+ impl MlsGroup {
+     /// Returns a builder for commits.
+     pub fn commit_builder(&mut self) -> CommitBuilder<'_, Initial> {
+@@ -495,829 +514,838 @@ impl<'a> CommitBuilder<'a, Initial, &mut MlsGroup> {
+ }
+ 
+ // Impls that apply to regular and external commits.
+-impl<'a, G: BorrowMut<MlsGroup>> CommitBuilder<'a, Initial, G> {
+-    /// returns a new [`CommitBuilder`] for the given [`MlsGroup`].
+-    pub fn new(group: G) -> CommitBuilder<'a, Initial, G> {
+-        let stage = Initial {
+-            ..Default::default()
+-        };
+-        CommitBuilder {
+-            group,
+-            stage,
+-            #[cfg(feature = "virtual-clients-draft")]
+-            vc_loaded: None,
+-            #[cfg(feature = "virtual-clients-draft")]
+-            vc_new_derivation_epoch: false,
+-            pd: PhantomData,
+-        }
+-    }
+-
+-    /// Sets the leaf node parameters for the new leaf node in a self-update. Implies that a
+-    /// self-update takes place.
+-    pub fn leaf_node_parameters(mut self, leaf_node_parameters: LeafNodeParameters) -> Self {
+-        self.stage.leaf_node_parameters = leaf_node_parameters;
+-        self
+-    }
++macro_rules! impl_commit_builder_initial {
++    ($lt:lifetime, $G:ty) => {
++        impl<$lt> CommitBuilder<$lt, Initial, $G> {
++            /// returns a new [`CommitBuilder`] for the given [`MlsGroup`].
++            pub fn new(group: $G) -> CommitBuilder<$lt, Initial, $G> {
++                let stage = Initial {
++                    ..Default::default()
++                };
++                CommitBuilder {
++                    group,
++                    stage,
++                    #[cfg(feature = "virtual-clients-draft")]
++                    vc_loaded: None,
++                    #[cfg(feature = "virtual-clients-draft")]
++                    vc_new_derivation_epoch: false,
++                    pd: PhantomData,
++                }
++            }
+ 
+-    /// Sets how the lifetimes of the key packages in Add proposals are checked
+-    /// when the commit is built. The default is [`LeafNodeLifetimePolicy::Verify`].
+-    ///
+-    /// RFC 9420, Section 7.3, requires a client to check the lifetime of the
+-    /// leaf nodes it sends. [`LeafNodeLifetimePolicy::VerifyAt`] is meant for
+-    /// applications that use their own clock.
+-    pub fn leaf_node_lifetime_policy(mut self, lifetime_policy: LeafNodeLifetimePolicy) -> Self {
+-        self.stage.lifetime_policy = lifetime_policy;
+-        self
+-    }
++            /// Sets the leaf node parameters for the new leaf node in a self-update. Implies that a
++            /// self-update takes place.
++            pub fn leaf_node_parameters(mut self, leaf_node_parameters: LeafNodeParameters) -> Self {
++                self.stage.leaf_node_parameters = leaf_node_parameters;
++                self
++            }
+ 
+-    /// The AAD to use for this commit. If it is set, the AAD set on the group via
+-    /// [`MlsGroup::set_aad`] is not used for this commit. It is still reset when the commit is
+-    /// staged, just as it would be if this method had not been called.
+-    #[cfg_attr(
+-        feature = "extensions-draft",
+-        doc = "",
+-        doc = "When the GroupContext requires Safe AAD, this sets the tail only. The Safe AAD",
+-        doc = "items staged on the group via [`MlsGroup::set_safe_aad`] are still prefixed to it,",
+-        doc = "and are also reset when the commit is staged."
+-    )]
+-    pub fn with_aad(mut self, aad: Vec<u8>) -> Self {
+-        self.stage.bare_aad = Some(aad);
+-        self
+-    }
++            /// Sets how the lifetimes of the key packages in Add proposals are checked
++            /// when the commit is built. The default is [`LeafNodeLifetimePolicy::Verify`].
++            ///
++            /// RFC 9420, Section 7.3, requires a client to check the lifetime of the
++            /// leaf nodes it sends. [`LeafNodeLifetimePolicy::VerifyAt`] is meant for
++            /// applications that use their own clock.
++            pub fn leaf_node_lifetime_policy(mut self, lifetime_policy: LeafNodeLifetimePolicy) -> Self {
++                self.stage.lifetime_policy = lifetime_policy;
++                self
++            }
+ 
+-    /// Opt this commit into the virtual-clients-draft sender flow.
+-    ///
+-    /// The commit uses the newest derivation epoch of the emulation group named
+-    /// by `emulation_group_id`, which is what the draft requires of every new
+-    /// virtual-client operation. The epoch is resolved from the emulation
+-    /// group's current state, so a commit that itself asks for a new derivation
+-    /// epoch (see [`Self::derivation_epoch`]) still uses the epoch of its
+-    /// input state: the requested one only exists once that commit is merged.
+-    ///
+-    /// This method loads the per-epoch operation secret tree and AEAD key from
+-    /// the storage provider, validates the leaf configuration (see the
+-    /// preconditions below), then advances the own `LeafNode` operation ratchet
+-    /// by one generation and immediately persists the advanced tree. `build`
+-    /// then:
+-    ///
+-    /// - derives the path secret and the new leaf's encryption keypair
+-    ///   from the allocated `OperationSecret`, so a sibling virtual
+-    ///   client can rederive them on the receiver side, and
+-    /// - embeds an encrypted `DerivationInfo` blob under
+-    ///   [`VC_COMPONENT_ID`](crate::components::vc_derivation_info::VC_COMPONENT_ID)
+-    ///   in the new leaf's `app_data_dictionary` extension.
+-    ///
+-    /// Because the ratchet advance is persisted here, a builder that is
+-    /// discarded after this call burns a generation. The same happens when
+-    /// the DS rejects the commit. That is harmless because sibling ratchets
+-    /// skip over a burned generation, retaining the skipped generation
+-    /// secrets inside their copy of the operation secret tree.
+-    ///
+-    /// The leaf configuration is validated against the
+-    /// `leaf_node_parameters` set on the builder so far, so call this after
+-    /// configuring the self-update leaf. The application must ensure the new
+-    /// leaf:
+-    ///
+-    /// - lists [`ExtensionType::AppDataDictionary`](crate::extensions::ExtensionType::AppDataDictionary)
+-    ///   in its `Capabilities.extensions`, and
+-    /// - signals support for
+-    ///   [`VC_COMPONENT_ID`](crate::components::vc_derivation_info::VC_COMPONENT_ID).
+-    ///
+-    /// If those preconditions are not met this method fails with
+-    /// `VirtualClientsError::AppDataDictionaryNotSupported` or
+-    /// `VirtualClientsError::VcComponentNotListed` (wrapped in
+-    /// [`CreateCommitError::VirtualClientsError`]) before allocating a
+-    /// generation, so no operation secret is burned in that case.
+-    ///
+-    /// Fails with `VirtualClientsError::NoDerivationEpoch` if the emulation
+-    /// group has no registered derivation epoch, and with
+-    /// `VirtualClientsError::MissingDerivationEpochState` or
+-    /// `VirtualClientsError::MissingOperationTree` if the resolved epoch's state
+-    /// is gone. Neither the state nor the tree is instantiated on the fly, since
+-    /// that could diverge from a sibling virtual client's already-advanced
+-    /// ratchets.
+-    ///
+-    /// Implies that a self-update takes place: the commit will always have
+-    /// a path even if no other proposals are queued.
+-    #[cfg(feature = "virtual-clients-draft")]
+-    #[openmls_traits::maybe_async]
+-    pub async fn vc_emulation<Crypto: OpenMlsCrypto, Storage: StorageProvider>(
+-        self,
+-        crypto: &Crypto,
+-        storage: &Storage,
+-        emulation_group_id: &GroupId,
+-    ) -> Result<Self, CreateCommitError> {
+-        let epoch_id = require_newest_vc_derivation_epoch(storage, emulation_group_id).await?;
+-        self.vc_emulation_internal(crypto, storage, epoch_id).await
+-    }
++            /// The AAD to use for this commit. If it is set, the AAD set on the group via
++            /// [`MlsGroup::set_aad`] is not used for this commit. It is still reset when the commit is
++            /// staged, just as it would be if this method had not been called.
++            #[cfg_attr(
++                feature = "extensions-draft",
++                doc = "",
++                doc = "When the GroupContext requires Safe AAD, this sets the tail only. The Safe AAD",
++                doc = "items staged on the group via [`MlsGroup::set_safe_aad`] are still prefixed to it,",
++                doc = "and are also reset when the commit is staged."
++            )]
++            pub fn with_aad(mut self, aad: Vec<u8>) -> Self {
++                self.stage.bare_aad = Some(aad);
++                self
++            }
+ 
+-    /// Test-only variant of [`Self::vc_emulation`] that commits from the named
+-    /// derivation epoch instead of the emulation group's newest one.
+-    ///
+-    /// Using an epoch other than the newest one violates the draft, which
+-    /// requires every new virtual-client operation to use the newest derivation
+-    /// epoch of the acting client's current emulation-group state. It exists to
+-    /// construct scenarios that an application must not produce, such as a
+-    /// sibling that acts on a stale emulation-group state.
+-    #[cfg(all(feature = "virtual-clients-draft", any(test, feature = "test-utils")))]
+-    #[openmls_traits::maybe_async]
+-    pub async fn vc_emulation_at_epoch<Crypto: OpenMlsCrypto, Storage: StorageProvider>(
+-        self,
+-        crypto: &Crypto,
+-        storage: &Storage,
+-        epoch_id: EpochId,
+-    ) -> Result<Self, CreateCommitError> {
+-        self.vc_emulation_internal(crypto, storage, epoch_id).await
+-    }
++            /// Opt this commit into the virtual-clients-draft sender flow.
++            ///
++            /// The commit uses the newest derivation epoch of the emulation group named
++            /// by `emulation_group_id`, which is what the draft requires of every new
++            /// virtual-client operation. The epoch is resolved from the emulation
++            /// group's current state, so a commit that itself asks for a new derivation
++            /// epoch (see [`Self::derivation_epoch`]) still uses the epoch of its
++            /// input state: the requested one only exists once that commit is merged.
++            ///
++            /// This method loads the per-epoch operation secret tree and AEAD key from
++            /// the storage provider, validates the leaf configuration (see the
++            /// preconditions below), then advances the own `LeafNode` operation ratchet
++            /// by one generation and immediately persists the advanced tree. `build`
++            /// then:
++            ///
++            /// - derives the path secret and the new leaf's encryption keypair
++            ///   from the allocated `OperationSecret`, so a sibling virtual
++            ///   client can rederive them on the receiver side, and
++            /// - embeds an encrypted `DerivationInfo` blob under
++            ///   [`VC_COMPONENT_ID`](crate::components::vc_derivation_info::VC_COMPONENT_ID)
++            ///   in the new leaf's `app_data_dictionary` extension.
++            ///
++            /// Because the ratchet advance is persisted here, a builder that is
++            /// discarded after this call burns a generation. The same happens when
++            /// the DS rejects the commit. That is harmless because sibling ratchets
++            /// skip over a burned generation, retaining the skipped generation
++            /// secrets inside their copy of the operation secret tree.
++            ///
++            /// The leaf configuration is validated against the
++            /// `leaf_node_parameters` set on the builder so far, so call this after
++            /// configuring the self-update leaf. The application must ensure the new
++            /// leaf:
++            ///
++            /// - lists [`ExtensionType::AppDataDictionary`](crate::extensions::ExtensionType::AppDataDictionary)
++            ///   in its `Capabilities.extensions`, and
++            /// - signals support for
++            ///   [`VC_COMPONENT_ID`](crate::components::vc_derivation_info::VC_COMPONENT_ID).
++            ///
++            /// If those preconditions are not met this method fails with
++            /// `VirtualClientsError::AppDataDictionaryNotSupported` or
++            /// `VirtualClientsError::VcComponentNotListed` (wrapped in
++            /// [`CreateCommitError::VirtualClientsError`]) before allocating a
++            /// generation, so no operation secret is burned in that case.
++            ///
++            /// Fails with `VirtualClientsError::NoDerivationEpoch` if the emulation
++            /// group has no registered derivation epoch, and with
++            /// `VirtualClientsError::MissingDerivationEpochState` or
++            /// `VirtualClientsError::MissingOperationTree` if the resolved epoch's state
++            /// is gone. Neither the state nor the tree is instantiated on the fly, since
++            /// that could diverge from a sibling virtual client's already-advanced
++            /// ratchets.
++            ///
++            /// Implies that a self-update takes place: the commit will always have
++            /// a path even if no other proposals are queued.
++            #[cfg(feature = "virtual-clients-draft")]
++            #[openmls_traits::maybe_async]
++            pub async fn vc_emulation<Crypto: OpenMlsCrypto, Storage: StorageProvider>(
++                self,
++                crypto: &Crypto,
++                storage: &Storage,
++                emulation_group_id: &GroupId,
++            ) -> Result<Self, CreateCommitError> {
++                let epoch_id = require_newest_vc_derivation_epoch(storage, emulation_group_id).await?;
++                self.vc_emulation_internal(crypto, storage, epoch_id).await
++            }
+ 
+-    #[cfg(feature = "virtual-clients-draft")]
+-    #[openmls_traits::maybe_async]
+-    async fn vc_emulation_internal<Crypto: OpenMlsCrypto, Storage: StorageProvider>(
+-        mut self,
+-        crypto: &Crypto,
+-        storage: &Storage,
+-        epoch_id: EpochId,
+-    ) -> Result<Self, CreateCommitError> {
+-        let state: VcDerivationEpochState = storage
+-            .vc_derivation_epoch_state(&epoch_id)
+-            .await
+-            .map_err(|e| {
+-                log::error!("vc: load derivation epoch state in vc_emulation failed: {e:?}");
+-                CreateCommitError::VirtualClientsError(VirtualClientsError::StorageError)
+-            })?
+-            .ok_or(VirtualClientsError::MissingDerivationEpochState)?;
+-        let mut operation_tree: OperationSecretTree = storage
+-            .vc_operation_tree(&epoch_id)
+-            .await
+-            .map_err(|e| {
+-                log::error!("vc: load operation tree in vc_emulation failed: {e:?}");
+-                CreateCommitError::VirtualClientsError(VirtualClientsError::StorageError)
+-            })?
+-            .ok_or(VirtualClientsError::MissingOperationTree)?;
+-        let (emulation_leaf_index, epoch_encryption_key, emulation_ciphersuite) =
+-            state.into_parts();
+-
+-        // Validate the leaf configuration before allocating a generation, so
+-        // a deterministic precondition failure (the new leaf not declaring
+-        // `AppDataDictionary` or not listing `VC_COMPONENT_ID`) does not burn
+-        // an operation secret. Returns the resolved `AppDataDictionary`, which
+-        // `build` reuses so the injection preserves the AppComponents entry
+-        // across commits.
+-        let own_leaf_index = self.group.borrow().own_leaf_index();
+-        let is_external_commit = self.stage.external_commit_info.is_some();
+-        let resolved_dictionary = check_vc_leaf_configuration(
+-            &self.stage.leaf_node_parameters,
+-            self.group.borrow(),
+-            own_leaf_index,
+-            is_external_commit,
+-        )?;
+-
+-        // Update-path leaf-node derivations are the only operation type
+-        // wired up so far. KeyPackage / Application will get their own
+-        // allocation entry points when emitted. The operation context for
+-        // LeafNode operations is the higher-level group's id.
+-        let (generation, operation_secret) = operation_tree.next_operation_secret(
+-            crypto,
+-            emulation_ciphersuite,
+-            &epoch_id,
+-            emulation_leaf_index,
+-            VirtualClientOperationType::LeafNode,
+-            self.group.borrow().group_id().as_slice(),
+-        )?;
+-        // Persist the advanced tree right away, so the allocation can never
+-        // be observed on the wire before it is persisted.
+-        storage
+-            .write_vc_operation_tree(&epoch_id, &operation_tree)
+-            .await
+-            .map_err(|e| {
+-                log::error!("vc: persist advanced operation tree failed: {e:?}");
+-                CreateCommitError::VirtualClientsError(VirtualClientsError::StorageError)
+-            })?;
+-
+-        self.vc_loaded = Some(VcLoaded {
+-            epoch_id,
+-            emulation_leaf_index,
+-            epoch_encryption_key,
+-            emulation_ciphersuite,
+-            generation,
+-            operation_secret,
+-            resolved_dictionary,
+-        });
+-        Ok(self)
+-    }
++            /// Test-only variant of [`Self::vc_emulation`] that commits from the named
++            /// derivation epoch instead of the emulation group's newest one.
++            ///
++            /// Using an epoch other than the newest one violates the draft, which
++            /// requires every new virtual-client operation to use the newest derivation
++            /// epoch of the acting client's current emulation-group state. It exists to
++            /// construct scenarios that an application must not produce, such as a
++            /// sibling that acts on a stale emulation-group state.
++            #[cfg(all(feature = "virtual-clients-draft", any(test, feature = "test-utils")))]
++            #[openmls_traits::maybe_async]
++            pub async fn vc_emulation_at_epoch<Crypto: OpenMlsCrypto, Storage: StorageProvider>(
++                self,
++                crypto: &Crypto,
++                storage: &Storage,
++                epoch_id: EpochId,
++            ) -> Result<Self, CreateCommitError> {
++                self.vc_emulation_internal(crypto, storage, epoch_id).await
++            }
+ 
+-    /// Ask the emulation group to start a new derivation epoch with this
+-    /// commit.
+-    ///
+-    /// When set, `build` makes sure the commit's virtual-clients Safe AAD item
+-    /// carries a `new_derivation_epoch` action, creating the item if the
+-    /// application staged none. Every member of the emulation group then
+-    /// registers the epoch this commit moves the group into as a derivation
+-    /// epoch when the commit is merged, and subsequent virtual-client
+-    /// operations resolve to it.
+-    ///
+-    /// This is the application's cadence knob for post-compromise security of
+-    /// the virtual client's secrets. Commits that change membership create a
+-    /// derivation epoch on their own, so they do not need this.
+-    ///
+-    /// Like all actions, the marker applies relative to the commit's input
+-    /// state. Operations that reference a derivation epoch keep using the
+-    /// newest derivation epoch of that input state, including operations
+-    /// carried by this very commit.
+-    ///
+-    /// The group has to be configured as an emulation group and its
+-    /// GroupContext has to require Safe AAD framing. Otherwise `build` fails
+-    /// with [`CreateCommitError::NewDerivationEpochOutsideEmulationGroup`] or
+-    /// [`CreateCommitError::NewDerivationEpochWithoutSafeAad`].
+-    #[cfg(feature = "virtual-clients-draft")]
+-    pub fn derivation_epoch(mut self, derivation_epoch: bool) -> Self {
+-        self.vc_new_derivation_epoch = derivation_epoch;
+-        self
+-    }
++            #[cfg(feature = "virtual-clients-draft")]
++            #[openmls_traits::maybe_async]
++            async fn vc_emulation_internal<Crypto: OpenMlsCrypto, Storage: StorageProvider>(
++                mut self,
++                crypto: &Crypto,
++                storage: &Storage,
++                epoch_id: EpochId,
++            ) -> Result<Self, CreateCommitError> {
++                let state: VcDerivationEpochState = storage
++                    .vc_derivation_epoch_state(&epoch_id)
++                    .await
++                    .map_err(|e| {
++                        log::error!("vc: load derivation epoch state in vc_emulation failed: {e:?}");
++                        CreateCommitError::VirtualClientsError(VirtualClientsError::StorageError)
++                    })?
++                    .ok_or(VirtualClientsError::MissingDerivationEpochState)?;
++                let mut operation_tree: OperationSecretTree = storage
++                    .vc_operation_tree(&epoch_id)
++                    .await
++                    .map_err(|e| {
++                        log::error!("vc: load operation tree in vc_emulation failed: {e:?}");
++                        CreateCommitError::VirtualClientsError(VirtualClientsError::StorageError)
++                    })?
++                    .ok_or(VirtualClientsError::MissingOperationTree)?;
++                let (emulation_leaf_index, epoch_encryption_key, emulation_ciphersuite) =
++                    state.into_parts();
++
++                // Validate the leaf configuration before allocating a generation, so
++                // a deterministic precondition failure (the new leaf not declaring
++                // `AppDataDictionary` or not listing `VC_COMPONENT_ID`) does not burn
++                // an operation secret. Returns the resolved `AppDataDictionary`, which
++                // `build` reuses so the injection preserves the AppComponents entry
++                // across commits.
++                let own_leaf_index = group_ref(&self.group).own_leaf_index();
++                let is_external_commit = self.stage.external_commit_info.is_some();
++                let resolved_dictionary = check_vc_leaf_configuration(
++                    &self.stage.leaf_node_parameters,
++                    group_ref(&self.group),
++                    own_leaf_index,
++                    is_external_commit,
++                )?;
+ 
+-    /// Loads the PSKs for the PskProposals marked for inclusion and moves on to the next phase.
+-    #[openmls_traits::maybe_async]
+-    pub async fn load_psks<Storage: StorageProvider>(
+-        self,
+-        storage: &'a Storage,
+-    ) -> Result<CommitBuilder<'a, LoadedPsks, G>, CreateCommitError> {
+-        let psk_ids: Vec<_> = self
+-            .stage
+-            .own_proposals
+-            .iter()
+-            .chain(
+-                self.group
+-                    .borrow()
+-                    .proposal_store()
+-                    .proposals()
+-                    .map(|queued_proposal| queued_proposal.proposal()),
+-            )
+-            .filter_map(|proposal| match proposal {
+-                Proposal::PreSharedKey(psk_proposal) => Some(psk_proposal.clone().into_psk_id()),
+-                _ => None,
+-            })
+-            .collect();
++                // Update-path leaf-node derivations are the only operation type
++                // wired up so far. KeyPackage / Application will get their own
++                // allocation entry points when emitted. The operation context for
++                // LeafNode operations is the higher-level group's id.
++                let (generation, operation_secret) = operation_tree.next_operation_secret(
++                    crypto,
++                    emulation_ciphersuite,
++                    &epoch_id,
++                    emulation_leaf_index,
++                    VirtualClientOperationType::LeafNode,
++                    group_ref(&self.group).group_id().as_slice(),
++                )?;
++                // Persist the advanced tree right away, so the allocation can never
++                // be observed on the wire before it is persisted.
++                storage
++                    .write_vc_operation_tree(&epoch_id, &operation_tree)
++                    .await
++                    .map_err(|e| {
++                        log::error!("vc: persist advanced operation tree failed: {e:?}");
++                        CreateCommitError::VirtualClientsError(VirtualClientsError::StorageError)
++                    })?;
++
++                self.vc_loaded = Some(VcLoaded {
++                    epoch_id,
++                    emulation_leaf_index,
++                    epoch_encryption_key,
++                    emulation_ciphersuite,
++                    generation,
++                    operation_secret,
++                    resolved_dictionary,
++                });
++                Ok(self)
++            }
+ 
+-        // Load the PSKs and make the PskIds owned.
+-        let psks = load_psks(
+-            storage,
+-            &self.group.borrow().resumption_psk_store,
+-            Some(self.group.borrow().group_id()),
+-            self.stage
+-                .foreign_resumption_psk
+-                .as_ref()
+-                .map(|(psk_id, secret)| (psk_id, secret.clone())),
+-            &psk_ids,
+-        )
+-        .await?
+-        .into_iter()
+-        .map(|(psk_id_ref, key)| (psk_id_ref.clone(), key))
+-        .collect();
+-
+-        // Initialize GroupInfoConfig
+-        let use_ratchet_tree_extension = self
+-            .group
+-            .borrow()
+-            .configuration()
+-            .use_ratchet_tree_extension;
+-
+-        let group_info_config = GroupInfoConfig {
+-            use_ratchet_tree_extension,
+-            create_group_info: use_ratchet_tree_extension,
+-            other_extensions: vec![],
+-        };
++            /// Ask the emulation group to start a new derivation epoch with this
++            /// commit.
++            ///
++            /// When set, `build` makes sure the commit's virtual-clients Safe AAD item
++            /// carries a `new_derivation_epoch` action, creating the item if the
++            /// application staged none. Every member of the emulation group then
++            /// registers the epoch this commit moves the group into as a derivation
++            /// epoch when the commit is merged, and subsequent virtual-client
++            /// operations resolve to it.
++            ///
++            /// This is the application's cadence knob for post-compromise security of
++            /// the virtual client's secrets. Commits that change membership create a
++            /// derivation epoch on their own, so they do not need this.
++            ///
++            /// Like all actions, the marker applies relative to the commit's input
++            /// state. Operations that reference a derivation epoch keep using the
++            /// newest derivation epoch of that input state, including operations
++            /// carried by this very commit.
++            ///
++            /// The group has to be configured as an emulation group and its
++            /// GroupContext has to require Safe AAD framing. Otherwise `build` fails
++            /// with [`CreateCommitError::NewDerivationEpochOutsideEmulationGroup`] or
++            /// [`CreateCommitError::NewDerivationEpochWithoutSafeAad`].
++            #[cfg(feature = "virtual-clients-draft")]
++            pub fn derivation_epoch(mut self, derivation_epoch: bool) -> Self {
++                self.vc_new_derivation_epoch = derivation_epoch;
++                self
++            }
+ 
+-        Ok(self
+-            .map_stage(|stage| {
+-                (
+-                    (),
+-                    LoadedPsks {
+-                        own_proposals: stage.own_proposals,
+-                        psks,
+-                        force_self_update: stage.force_self_update,
+-                        leaf_node_parameters: stage.leaf_node_parameters,
+-                        consume_proposal_store: stage.consume_proposal_store,
+-                        bare_aad: stage.bare_aad,
+-                        group_info_config,
+-                        external_commit_info: stage.external_commit_info,
+-                        lifetime_policy: stage.lifetime_policy,
+-                        #[cfg(feature = "extensions-draft")]
+-                        app_data_dictionary_updates: None,
+-                    },
++            /// Loads the PSKs for the PskProposals marked for inclusion and moves on to the next phase.
++            #[openmls_traits::maybe_async]
++            pub async fn load_psks<Storage: StorageProvider>(
++                self,
++                storage: &$lt Storage,
++            ) -> Result<CommitBuilder<$lt, LoadedPsks, $G>, CreateCommitError> {
++                let psk_ids: Vec<_> = self
++                    .stage
++                    .own_proposals
++                    .iter()
++                    .chain(
++                        group_ref(&self.group)
++                            .proposal_store()
++                            .proposals()
++                            .map(|queued_proposal| queued_proposal.proposal()),
++                    )
++                    .filter_map(|proposal| match proposal {
++                        Proposal::PreSharedKey(psk_proposal) => Some(psk_proposal.clone().into_psk_id()),
++                        _ => None,
++                    })
++                    .collect();
++
++                // Load the PSKs and make the PskIds owned.
++                let psks = load_psks(
++                    storage,
++                    &group_ref(&self.group).resumption_psk_store,
++                    Some(group_ref(&self.group).group_id()),
++                    self.stage
++                        .foreign_resumption_psk
++                        .as_ref()
++                        .map(|(psk_id, secret)| (psk_id, secret.clone())),
++                    &psk_ids,
+                 )
+-            })
+-            .1)
+-    }
+-}
+-
+-impl<'a, G: BorrowMut<MlsGroup>> CommitBuilder<'a, LoadedPsks, G> {
+-    /// Sets whether or not a [`GroupInfo`] should be created when the commit is staged. Defaults to
+-    /// the value of the [`MlsGroup`]s [`MlsGroupJoinConfig`].
+-    pub fn create_group_info(mut self, create_group_info: bool) -> Self {
+-        self.stage.group_info_config.create_group_info = create_group_info;
+-        self
+-    }
++                .await?
++                .into_iter()
++                .map(|(psk_id_ref, key)| (psk_id_ref.clone(), key))
++                .collect();
++
++                // Initialize GroupInfoConfig
++                let use_ratchet_tree_extension = group_ref(&self.group)
++                    .configuration()
++                    .use_ratchet_tree_extension;
++
++                let group_info_config = GroupInfoConfig {
++                    use_ratchet_tree_extension,
++                    create_group_info: use_ratchet_tree_extension,
++                    other_extensions: vec![],
++                };
+ 
+-    /// Sets whether the [`GroupInfo`] should contain the ratchet tree extension. If set to `true`,
+-    /// enables the [`GroupInfo`] to be created when the commit is staged.
+-    pub fn use_ratchet_tree_extension(mut self, use_ratchet_tree_extension: bool) -> Self {
+-        if use_ratchet_tree_extension {
+-            self.stage.group_info_config.create_group_info = true;
++                Ok(self
++                    .map_stage(|stage| {
++                        (
++                            (),
++                            LoadedPsks {
++                                own_proposals: stage.own_proposals,
++                                psks,
++                                force_self_update: stage.force_self_update,
++                                leaf_node_parameters: stage.leaf_node_parameters,
++                                consume_proposal_store: stage.consume_proposal_store,
++                                bare_aad: stage.bare_aad,
++                                group_info_config,
++                                external_commit_info: stage.external_commit_info,
++                                lifetime_policy: stage.lifetime_policy,
++                                #[cfg(feature = "extensions-draft")]
++                                app_data_dictionary_updates: None,
++                            },
++                        )
++                    })
++                    .1)
++            }
+         }
+-        self.stage.group_info_config.use_ratchet_tree_extension = use_ratchet_tree_extension;
+-        self
+-    }
+-
+-    /// Add the provided [`Extension`]s to the [`GroupInfo`].
+-    ///
+-    ///  Returns an error if a  [`RatchetTreeExtension`] or [`ExternalPubExtension`] is added
+-    ///  directly here.
+-    pub fn create_group_info_with_extensions(
+-        mut self,
+-        extensions: impl IntoIterator<Item = Extension>,
+-    ) -> Result<Self, InvalidExtensionError> {
+-        self.stage.group_info_config.create_group_info = true;
+-        self.stage.group_info_config.other_extensions = extensions
+-            .into_iter()
+-            .map(|extension| {
+-                if extension.as_ratchet_tree_extension().is_ok()
+-                    || extension.as_external_pub_extension().is_ok()
+-                {
+-                    Err(InvalidExtensionError::CannotAddDirectlyToGroupInfo)
+-                } else {
+-                    Ok(extension)
+-                }
+-            })
+-            .collect::<Result<Vec<_>, _>>()?;
++    };
++}
+ 
+-        Ok(self)
+-    }
++impl_commit_builder_initial!('a, &'a mut MlsGroup);
++impl_commit_builder_initial!('a, MlsGroup);
++
++macro_rules! impl_commit_builder_loaded_psks {
++    ($lt:lifetime, $G:ty) => {
++        impl<$lt> CommitBuilder<$lt, LoadedPsks, $G> {
++            /// Sets whether or not a [`GroupInfo`] should be created when the commit is staged. Defaults to
++            /// the value of the [`MlsGroup`]s [`MlsGroupJoinConfig`].
++            pub fn create_group_info(mut self, create_group_info: bool) -> Self {
++                self.stage.group_info_config.create_group_info = create_group_info;
++                self
++            }
+ 
+-    /// Validates the inputs and builds the commit. The last argument `f` is a function that lets
+-    /// the caller filter the proposals that are considered for inclusion. This provides a way for
+-    /// the application to enforce custom policies in the creation of commits.
+-    ///
+-    /// **Note**: ReInit proposals MUST be the only proposal in the list, others SHOULD be
+-    /// preferred. It is the application's responsibility to filter out either all reinit
+-    /// or all non-reinit proposals when building a commit.
+-    pub fn build<S: Signer>(
+-        self,
+-        rand: &impl OpenMlsRand,
+-        crypto: &impl OpenMlsCrypto,
+-        signer: &S,
+-        f: impl FnMut(&QueuedProposal) -> bool,
+-    ) -> Result<CommitBuilder<'a, Complete, G>, CreateCommitError> {
+-        self.build_internal(rand, crypto, signer, None::<NewSignerBundle<'_, S>>, f)
+-    }
++            /// Sets whether the [`GroupInfo`] should contain the ratchet tree extension. If set to `true`,
++            /// enables the [`GroupInfo`] to be created when the commit is staged.
++            pub fn use_ratchet_tree_extension(mut self, use_ratchet_tree_extension: bool) -> Self {
++                if use_ratchet_tree_extension {
++                    self.stage.group_info_config.create_group_info = true;
++                }
++                self.stage.group_info_config.use_ratchet_tree_extension = use_ratchet_tree_extension;
++                self
++            }
+ 
+-    /// Just like [`Self::build`], this function validates the inputs and builds the
+-    /// commit. The last argument `f` is a function that lets the caller filter
+-    /// the proposals that are considered for inclusion. This provides a way for
+-    /// the application to enforce custom policies in the creation of commits.
+-    ///
+-    /// In contrast to `build`, this function can be used to create commits that
+-    /// rotate the own leaf node's signature key. Supplying a new signer implies
+-    /// a self-update: the commit always contains an UpdatePath that installs
+-    /// the new signature key in the committer's leaf, even if no proposal
+-    /// requires a path.
+-    ///
+-    /// The Commit message itself is signed with `old_signer`, because
+-    /// receivers verify it against the committer's pre-commit leaf. GroupInfo
+-    /// objects created for this commit are signed with the new signer,
+-    /// matching the post-commit leaf.
+-    ///
+-    /// Returns an error if the new signer's signature scheme does not match the
+-    /// group's ciphersuite, or when used on an external commit. External commits
+-    /// take their credential and signer from the external commit builder.
+-    pub fn build_with_new_signer<S: Signer>(
+-        self,
+-        rand: &impl OpenMlsRand,
+-        crypto: &impl OpenMlsCrypto,
+-        old_signer: &impl Signer,
+-        new_signer: NewSignerBundle<'_, S>,
+-        f: impl FnMut(&QueuedProposal) -> bool,
+-    ) -> Result<CommitBuilder<'a, Complete, G>, CreateCommitError> {
+-        // On an external commit, the signer passed to the external commit
+-        // builder signs the Commit, the UpdatePath leaf and the GroupInfo, so
+-        // a new signer cannot be used.
+-        if self.stage.external_commit_info.is_some() {
+-            return Err(CreateCommitError::ExternalCommitWithNewSigner);
+-        }
+-        self.build_internal(rand, crypto, old_signer, Some(new_signer), f)
+-    }
++            /// Add the provided [`Extension`]s to the [`GroupInfo`].
++            ///
++            ///  Returns an error if a  [`RatchetTreeExtension`] or [`ExternalPubExtension`] is added
++            ///  directly here.
++            pub fn create_group_info_with_extensions(
++                mut self,
++                extensions: impl IntoIterator<Item = Extension>,
++            ) -> Result<Self, InvalidExtensionError> {
++                self.stage.group_info_config.create_group_info = true;
++                self.stage.group_info_config.other_extensions = extensions
++                    .into_iter()
++                    .map(|extension| {
++                        if extension.as_ratchet_tree_extension().is_ok()
++                            || extension.as_external_pub_extension().is_ok()
++                        {
++                            Err(InvalidExtensionError::CannotAddDirectlyToGroupInfo)
++                        } else {
++                            Ok(extension)
++                        }
++                    })
++                    .collect::<Result<Vec<_>, _>>()?;
++
++                Ok(self)
++            }
+ 
+-    fn build_internal<S: Signer>(
+-        self,
+-        rand: &impl OpenMlsRand,
+-        crypto: &impl OpenMlsCrypto,
+-        old_signer: &impl Signer,
+-        new_signer: Option<NewSignerBundle<'_, S>>,
+-        f: impl FnMut(&QueuedProposal) -> bool,
+-    ) -> Result<CommitBuilder<'a, Complete, G>, CreateCommitError> {
+-        #[cfg_attr(not(feature = "virtual-clients-draft"), allow(unused_mut))]
+-        let (mut cur_stage, mut builder) = self.take_stage();
+-
+-        // retrieve the config
+-        let GroupInfoConfig {
+-            create_group_info,
+-            use_ratchet_tree_extension,
+-            other_extensions,
+-        } = cur_stage.group_info_config;
+-        let lifetime_policy = cur_stage.lifetime_policy;
+-
+-        // Stage the marker before any proposal validation or path computation,
+-        // so a misconfigured group is rejected before an operation generation is
+-        // burned. The staged Safe AAD is what gets serialized into the commit's
+-        // `authenticated_data` further down.
+-        #[cfg(feature = "virtual-clients-draft")]
+-        if builder.vc_new_derivation_epoch {
+-            stage_vc_new_derivation_epoch(builder.group.borrow_mut())?;
+-        }
++            /// Validates the inputs and builds the commit. The last argument `f` is a function that lets
++            /// the caller filter the proposals that are considered for inclusion. This provides a way for
++            /// the application to enforce custom policies in the creation of commits.
++            ///
++            /// **Note**: ReInit proposals MUST be the only proposal in the list, others SHOULD be
++            /// preferred. It is the application's responsibility to filter out either all reinit
++            /// or all non-reinit proposals when building a commit.
++            pub fn build<S: Signer>(
++                self,
++                rand: &impl OpenMlsRand,
++                crypto: &impl OpenMlsCrypto,
++                signer: &S,
++                f: impl FnMut(&QueuedProposal) -> bool,
++            ) -> Result<CommitBuilder<$lt, Complete, $G>, CreateCommitError> {
++                self.build_internal(rand, crypto, signer, None::<NewSignerBundle<'_, S>>, f)
++            }
+ 
+-        let group = builder.group.borrow();
+-
+-        // The staged Safe AAD is authoritative for whether this commit creates a
+-        // derivation epoch, so an application that staged the marker itself gets
+-        // the same result as one that called `derivation_epoch`.
+-        #[cfg(feature = "virtual-clients-draft")]
+-        let marks_new_vc_derivation_epoch = staged_vc_commit_data(group)?
+-            .is_some_and(|commit_data| commit_data.creates_derivation_epoch());
+-        let ciphersuite = group.ciphersuite();
+-        let own_leaf_index = group.own_leaf_index();
+-        let (sender, is_external_commit) = match cur_stage.external_commit_info {
+-            None => (Sender::build_member(own_leaf_index), false),
+-            Some(_) => (Sender::NewMemberCommit, true),
+-        };
+-        let psks = cur_stage.psks;
+-
+-        // An external commit has exactly one authoritative credential and
+-        // signature key: the ones passed to the external commit builder. Leaf
+-        // node parameters that pin a different credential are rejected, and
+-        // the authoritative credential is folded into the parameters here so
+-        // the rest of the commit flow only sees a single value.
+-        if let Some(ExternalCommitInfo { credential, .. }) = &cur_stage.external_commit_info {
+-            if let Some(params_credential) = cur_stage.leaf_node_parameters.credential_with_key() {
+-                if params_credential != credential {
+-                    return Err(CreateCommitError::ExternalCommitCredentialMismatch);
++            /// Just like [`Self::build`], this function validates the inputs and builds the
++            /// commit. The last argument `f` is a function that lets the caller filter
++            /// the proposals that are considered for inclusion. This provides a way for
++            /// the application to enforce custom policies in the creation of commits.
++            ///
++            /// In contrast to `build`, this function can be used to create commits that
++            /// rotate the own leaf node's signature key. Supplying a new signer implies
++            /// a self-update: the commit always contains an UpdatePath that installs
++            /// the new signature key in the committer's leaf, even if no proposal
++            /// requires a path.
++            ///
++            /// The Commit message itself is signed with `old_signer`, because
++            /// receivers verify it against the committer's pre-commit leaf. GroupInfo
++            /// objects created for this commit are signed with the new signer,
++            /// matching the post-commit leaf.
++            ///
++            /// Returns an error if the new signer's signature scheme does not match the
++            /// group's ciphersuite, or when used on an external commit. External commits
++            /// take their credential and signer from the external commit builder.
++            pub fn build_with_new_signer<S: Signer>(
++                self,
++                rand: &impl OpenMlsRand,
++                crypto: &impl OpenMlsCrypto,
++                old_signer: &impl Signer,
++                new_signer: NewSignerBundle<'_, S>,
++                f: impl FnMut(&QueuedProposal) -> bool,
++            ) -> Result<CommitBuilder<$lt, Complete, $G>, CreateCommitError> {
++                // On an external commit, the signer passed to the external commit
++                // builder signs the Commit, the UpdatePath leaf and the GroupInfo, so
++                // a new signer cannot be used.
++                if self.stage.external_commit_info.is_some() {
++                    return Err(CreateCommitError::ExternalCommitWithNewSigner);
+                 }
++                self.build_internal(rand, crypto, old_signer, Some(new_signer), f)
+             }
+-            cur_stage
+-                .leaf_node_parameters
+-                .set_credential_with_key(credential.clone());
+-        }
+ 
+-        // Fold the new signer's credential into the leaf node parameters. The
+-        // new signature key is installed in the committer's leaf through the
+-        // UpdatePath, so parameters that pin a different credential are
+-        // rejected.
+-        let new_signer = match new_signer {
+-            Some(NewSignerBundle {
+-                signer,
+-                credential_with_key,
+-            }) => {
+-                if ciphersuite.signature_algorithm() != signer.signature_scheme() {
+-                    return Err(CreateCommitError::InvalidSignerCiphersuite);
++            fn build_internal<S: Signer>(
++                self,
++                rand: &impl OpenMlsRand,
++                crypto: &impl OpenMlsCrypto,
++                old_signer: &impl Signer,
++                new_signer: Option<NewSignerBundle<'_, S>>,
++                f: impl FnMut(&QueuedProposal) -> bool,
++            ) -> Result<CommitBuilder<$lt, Complete, $G>, CreateCommitError> {
++                #[cfg_attr(not(feature = "virtual-clients-draft"), allow(unused_mut))]
++                let (mut cur_stage, mut builder) = self.take_stage();
++
++                // retrieve the config
++                let GroupInfoConfig {
++                    create_group_info,
++                    use_ratchet_tree_extension,
++                    other_extensions,
++                } = cur_stage.group_info_config;
++                let lifetime_policy = cur_stage.lifetime_policy;
++
++                // Stage the marker before any proposal validation or path computation,
++                // so a misconfigured group is rejected before an operation generation is
++                // burned. The staged Safe AAD is what gets serialized into the commit's
++                // `authenticated_data` further down.
++                #[cfg(feature = "virtual-clients-draft")]
++                if builder.vc_new_derivation_epoch {
++                    stage_vc_new_derivation_epoch(group_mut(&mut builder.group))?;
+                 }
+-                if let Some(params_credential) =
+-                    cur_stage.leaf_node_parameters.credential_with_key()
+-                {
+-                    if params_credential != &credential_with_key {
+-                        return Err(CreateCommitError::InvalidLeafNodeParameters);
++
++                let group = group_ref(&builder.group);
++
++                // The staged Safe AAD is authoritative for whether this commit creates a
++                // derivation epoch, so an application that staged the marker itself gets
++                // the same result as one that called `derivation_epoch`.
++                #[cfg(feature = "virtual-clients-draft")]
++                let marks_new_vc_derivation_epoch = staged_vc_commit_data(group)?
++                    .is_some_and(|commit_data| commit_data.creates_derivation_epoch());
++                let ciphersuite = group.ciphersuite();
++                let own_leaf_index = group.own_leaf_index();
++                let (sender, is_external_commit) = match cur_stage.external_commit_info {
++                    None => (Sender::build_member(own_leaf_index), false),
++                    Some(_) => (Sender::NewMemberCommit, true),
++                };
++                let psks = cur_stage.psks;
++
++                // An external commit has exactly one authoritative credential and
++                // signature key: the ones passed to the external commit builder. Leaf
++                // node parameters that pin a different credential are rejected, and
++                // the authoritative credential is folded into the parameters here so
++                // the rest of the commit flow only sees a single value.
++                if let Some(ExternalCommitInfo { credential, .. }) = &cur_stage.external_commit_info {
++                    if let Some(params_credential) = cur_stage.leaf_node_parameters.credential_with_key() {
++                        if params_credential != credential {
++                            return Err(CreateCommitError::ExternalCommitCredentialMismatch);
++                        }
+                     }
++                    cur_stage
++                        .leaf_node_parameters
++                        .set_credential_with_key(credential.clone());
+                 }
+-                cur_stage
+-                    .leaf_node_parameters
+-                    .set_credential_with_key(credential_with_key);
+-                Some(signer)
+-            }
+-            None => None,
+-        };
+ 
+-        // put the pending and uniform proposals into a uniform shape,
+-        // i.e. produce queued proposals from the own proposals
+-        let own_proposals: Vec<_> = cur_stage
+-            .own_proposals
+-            .into_iter()
+-            .map(|proposal| {
+-                QueuedProposal::from_proposal_and_sender(ciphersuite, crypto, proposal, &sender)
+-            })
+-            .collect::<Result<_, _>>()?;
+-
+-        // prepare an iterator for the proposals in the group's proposal store, but only if the
+-        // flag is set.
+-        let group_proposal_store_queue = group
+-            .pending_proposals()
+-            .filter(|_| cur_stage.consume_proposal_store)
+-            .cloned();
+-
+-        // prepare the iterator for the proposal validation and selection function. That function
+-        // assumes that "earlier in the list" means "older", so since our own proposals are
+-        // newest, we have to put them last.
+-        let proposal_queue = group_proposal_store_queue.chain(own_proposals).filter(f);
+-
+-        let (proposal_queue, contains_own_updates) =
+-            ProposalQueue::filter_proposals(proposal_queue, group.own_leaf_index).map_err(|e| {
+-                match e {
+-                    ProposalQueueError::LibraryError(e) => e.into(),
+-                    ProposalQueueError::ProposalNotFound => CreateCommitError::MissingProposal,
+-                    ProposalQueueError::UpdateFromExternalSender
+-                    | ProposalQueueError::SelfRemoveFromNonMember => {
+-                        CreateCommitError::WrongProposalSenderType
++                // Fold the new signer's credential into the leaf node parameters. The
++                // new signature key is installed in the committer's leaf through the
++                // UpdatePath, so parameters that pin a different credential are
++                // rejected.
++                let new_signer = match new_signer {
++                    Some(NewSignerBundle {
++                        signer,
++                        credential_with_key,
++                    }) => {
++                        if ciphersuite.signature_algorithm() != signer.signature_scheme() {
++                            return Err(CreateCommitError::InvalidSignerCiphersuite);
++                        }
++                        if let Some(params_credential) =
++                            cur_stage.leaf_node_parameters.credential_with_key()
++                        {
++                            if params_credential != &credential_with_key {
++                                return Err(CreateCommitError::InvalidLeafNodeParameters);
++                            }
++                        }
++                        cur_stage
++                            .leaf_node_parameters
++                            .set_credential_with_key(credential_with_key);
++                        Some(signer)
+                     }
++                    None => None,
++                };
++
++                // put the pending and uniform proposals into a uniform shape,
++                // i.e. produce queued proposals from the own proposals
++                let own_proposals: Vec<_> = cur_stage
++                    .own_proposals
++                    .into_iter()
++                    .map(|proposal| {
++                        QueuedProposal::from_proposal_and_sender(ciphersuite, crypto, proposal, &sender)
++                    })
++                    .collect::<Result<_, _>>()?;
++
++                // prepare an iterator for the proposals in the group's proposal store, but only if the
++                // flag is set.
++                let group_proposal_store_queue = group
++                    .pending_proposals()
++                    .filter(|_| cur_stage.consume_proposal_store)
++                    .cloned();
++
++                // prepare the iterator for the proposal validation and selection function. That function
++                // assumes that "earlier in the list" means "older", so since our own proposals are
++                // newest, we have to put them last.
++                let proposal_queue = group_proposal_store_queue.chain(own_proposals).filter(f);
++
++                let (proposal_queue, contains_own_updates) =
++                    ProposalQueue::filter_proposals(proposal_queue, group.own_leaf_index).map_err(|e| {
++                        match e {
++                            ProposalQueueError::LibraryError(e) => e.into(),
++                            ProposalQueueError::ProposalNotFound => CreateCommitError::MissingProposal,
++                            ProposalQueueError::UpdateFromExternalSender
++                            | ProposalQueueError::SelfRemoveFromNonMember => {
++                                CreateCommitError::WrongProposalSenderType
++                            }
++                        }
++                    })?;
++
++                // Validate the proposals by doing the following checks:
++
++                validate_commit_proposals(
++                    &group.public_group,
++                    &proposal_queue,
++                    &sender,
++                    &cur_stage.leaf_node_parameters,
++                    lifetime_policy,
++                    own_leaf_index,
++                    is_external_commit,
++                )?;
++
++                let proposal_reference_list = proposal_queue.commit_list();
++
++                // Make a copy of the public group to apply proposals safely
++                let mut diff = group.public_group.empty_diff();
++
++                // Apply proposals to tree
++                #[cfg(feature = "extensions-draft")]
++                let apply_proposals_values = diff.apply_proposals_with_app_data_updates(
++                    &proposal_queue,
++                    own_leaf_index,
++                    cur_stage.app_data_dictionary_updates,
++                )?;
++                #[cfg(not(feature = "extensions-draft"))]
++                let apply_proposals_values = diff.apply_proposals(&proposal_queue, own_leaf_index)?;
++                if apply_proposals_values.self_removed && !is_external_commit {
++                    return Err(CreateCommitError::CannotRemoveSelf);
+                 }
+-            })?;
+-
+-        // Validate the proposals by doing the following checks:
+-
+-        validate_commit_proposals(
+-            &group.public_group,
+-            &proposal_queue,
+-            &sender,
+-            &cur_stage.leaf_node_parameters,
+-            lifetime_policy,
+-            own_leaf_index,
+-            is_external_commit,
+-        )?;
+-
+-        let proposal_reference_list = proposal_queue.commit_list();
+-
+-        // Make a copy of the public group to apply proposals safely
+-        let mut diff = group.public_group.empty_diff();
+-
+-        // Apply proposals to tree
+-        #[cfg(feature = "extensions-draft")]
+-        let apply_proposals_values = diff.apply_proposals_with_app_data_updates(
+-            &proposal_queue,
+-            own_leaf_index,
+-            cur_stage.app_data_dictionary_updates,
+-        )?;
+-        #[cfg(not(feature = "extensions-draft"))]
+-        let apply_proposals_values = diff.apply_proposals(&proposal_queue, own_leaf_index)?;
+-        if apply_proposals_values.self_removed && !is_external_commit {
+-            return Err(CreateCommitError::CannotRemoveSelf);
+-        }
+ 
+-        // Virtual-clients sender hook: when the caller opted into VC for
+-        // this commit, validate that the effective leaf is configured to
+-        // accept the derivation-info entry (capabilities + AppComponents),
+-        // then derive the path-secret + leaf-keypair override from the
+-        // operation secret allocated in `vc_emulation` and embed the
+-        // `DerivationInfo` blob in the leaf's `app_data_dictionary`
+-        // extension.
+-        #[cfg(feature = "virtual-clients-draft")]
+-        let vc_loaded = builder.vc_loaded.take();
+-        #[cfg(feature = "virtual-clients-draft")]
+-        let own_update_override = if let Some(loaded) = vc_loaded.as_ref() {
+-            // The leaf-configuration pre-check already ran in `vc_emulation`,
+-            // before the generation was allocated. Reuse the resolved
+-            // `AppDataDictionary` it produced so the inject step preserves
+-            // every other entry, including the AppComponents entry that
+-            // survives across multiple VC commits.
+-            // For an external commit, carry the external init secret in the
+-            // derivation info so a sibling emulator client can process the
+-            // commit without holding the previous epoch's `external_secret`.
+-            // Regular commits carry no external init secret.
+-            let external_init_secret =
+-                is_external_commit.then(|| group.group_epoch_secrets().init_secret());
+-            Some(apply_vc_emulation(
+-                loaded,
+-                &mut cur_stage.leaf_node_parameters,
+-                loaded.resolved_dictionary.clone(),
+-                crypto,
+-                ciphersuite,
+-                group.group_id(),
+-                external_init_secret,
+-            )?)
+-        } else {
+-            None
+-        };
+-        #[cfg(not(feature = "virtual-clients-draft"))]
+-        let own_update_override: Option<crate::treesync::diff::OwnUpdatePathOverride> = None;
+-
+-        // A new signer always requires a path: the new signature key only
+-        // becomes part of the group state through the UpdatePath leaf.
+-        let path_required = apply_proposals_values.path_required
+-            || contains_own_updates
+-            || cur_stage.force_self_update
+-            || !cur_stage.leaf_node_parameters.is_empty()
+-            || new_signer.is_some();
+-        let path_computation_result = compute_commit_path(
+-            &mut diff,
+-            &group.public_group,
+-            rand,
+-            crypto,
+-            own_leaf_index,
+-            &apply_proposals_values,
+-            path_required,
+-            is_external_commit,
+-            &cur_stage.leaf_node_parameters,
+-            old_signer,
+-            new_signer,
+-            own_update_override,
+-        )?;
+-
+-        let update_path_leaf_node = path_computation_result
+-            .encrypted_path
+-            .as_ref()
+-            .map(|path| path.leaf_node().clone());
++                // Virtual-clients sender hook: when the caller opted into VC for
++                // this commit, validate that the effective leaf is configured to
++                // accept the derivation-info entry (capabilities + AppComponents),
++                // then derive the path-secret + leaf-keypair override from the
++                // operation secret allocated in `vc_emulation` and embed the
++                // `DerivationInfo` blob in the leaf's `app_data_dictionary`
++                // extension.
++                #[cfg(feature = "virtual-clients-draft")]
++                let vc_loaded = builder.vc_loaded.take();
++                #[cfg(feature = "virtual-clients-draft")]
++                let own_update_override = if let Some(loaded) = vc_loaded.as_ref() {
++                    // The leaf-configuration pre-check already ran in `vc_emulation`,
++                    // before the generation was allocated. Reuse the resolved
++                    // `AppDataDictionary` it produced so the inject step preserves
++                    // every other entry, including the AppComponents entry that
++                    // survives across multiple VC commits.
++                    // For an external commit, carry the external init secret in the
++                    // derivation info so a sibling emulator client can process the
++                    // commit without holding the previous epoch's `external_secret`.
++                    // Regular commits carry no external init secret.
++                    let external_init_secret =
++                        is_external_commit.then(|| group.group_epoch_secrets().init_secret());
++                    Some(apply_vc_emulation(
++                        loaded,
++                        &mut cur_stage.leaf_node_parameters,
++                        loaded.resolved_dictionary.clone(),
++                        crypto,
++                        ciphersuite,
++                        group.group_id(),
++                        external_init_secret,
++                    )?)
++                } else {
++                    None
++                };
++                #[cfg(not(feature = "virtual-clients-draft"))]
++                let own_update_override: Option<crate::treesync::diff::OwnUpdatePathOverride> = None;
++
++                // A new signer always requires a path: the new signature key only
++                // becomes part of the group state through the UpdatePath leaf.
++                let path_required = apply_proposals_values.path_required
++                    || contains_own_updates
++                    || cur_stage.force_self_update
++                    || !cur_stage.leaf_node_parameters.is_empty()
++                    || new_signer.is_some();
++                let path_computation_result = compute_commit_path(
++                    &mut diff,
++                    &group.public_group,
++                    rand,
++                    crypto,
++                    own_leaf_index,
++                    &apply_proposals_values,
++                    path_required,
++                    is_external_commit,
++                    &cur_stage.leaf_node_parameters,
++                    old_signer,
++                    new_signer,
++                    own_update_override,
++                )?;
+ 
+-        // Create commit message
+-        let commit = Commit {
+-            proposals: proposal_reference_list,
+-            path: path_computation_result.encrypted_path,
+-        };
++                let update_path_leaf_node = path_computation_result
++                    .encrypted_path
++                    .as_ref()
++                    .map(|path| path.leaf_node().clone());
+ 
+-        let wire_format = if cur_stage.external_commit_info.is_some() {
+-            WireFormat::PublicMessage
+-        } else {
+-            group.outgoing_wire_format()
+-        };
++                // Create commit message
++                let commit = Commit {
++                    proposals: proposal_reference_list,
++                    path: path_computation_result.encrypted_path,
++                };
+ 
+-        let outgoing_aad = if let Some(aad) = cur_stage.bare_aad {
+-            // The spec requires the SafeAAD prefix even with zero items
+-            // when the target GroupContext has `safe_aad` present, so a
+-            // bare `aad` would be rejected by SafeAAD-aware receivers.
+-            // The joining group carries no application-staged items, so
+-            // the prefix is empty unless the builder staged the
+-            // virtual-clients marker.
+-            #[cfg(feature = "extensions-draft")]
+-            if group.context().safe_aad_required() {
+-                crate::framing::safe_aad::assemble_authenticated_data(&group.safe_aad, &aad)
+-                    .map_err(|_| LibraryError::custom("SafeAad serialization failed"))?
+-            } else {
+-                aad
+-            }
++                let wire_format = if cur_stage.external_commit_info.is_some() {
++                    WireFormat::PublicMessage
++                } else {
++                    group.outgoing_wire_format()
++                };
+ 
+-            #[cfg(not(feature = "extensions-draft"))]
+-            aad
+-        } else {
+-            group.outgoing_authenticated_data()?
+-        };
++                let outgoing_aad = if let Some(aad) = cur_stage.bare_aad {
++                    // The spec requires the SafeAAD prefix even with zero items
++                    // when the target GroupContext has `safe_aad` present, so a
++                    // bare `aad` would be rejected by SafeAAD-aware receivers.
++                    // The joining group carries no application-staged items, so
++                    // the prefix is empty unless the builder staged the
++                    // virtual-clients marker.
++                    #[cfg(feature = "extensions-draft")]
++                    if group.context().safe_aad_required() {
++                        crate::framing::safe_aad::assemble_authenticated_data(&group.safe_aad, &aad)
++                            .map_err(|_| LibraryError::custom("SafeAad serialization failed"))?
++                    } else {
++                        aad
++                    }
+ 
+-        let framing_parameters = FramingParameters::new(&outgoing_aad, wire_format);
++                    #[cfg(not(feature = "extensions-draft"))]
++                    aad
++                } else {
++                    group.outgoing_authenticated_data()?
++                };
+ 
+-        // Build AuthenticatedContent
+-        let mut authenticated_content = AuthenticatedContent::commit(
+-            framing_parameters,
+-            sender,
+-            commit,
+-            group.public_group.group_context(),
+-            old_signer,
+-        )?;
+-
+-        // Update the confirmed transcript hash using the commit we just created.
+-        diff.update_confirmed_transcript_hash(crypto, &authenticated_content)?;
+-
+-        let (
+-            joiner_secret,
+-            welcome_secret,
+-            epoch_secrets_result,
+-            serialized_provisional_group_context,
+-        ) = commit_key_schedule(
+-            crypto,
+-            ciphersuite,
+-            &diff,
+-            path_computation_result.commit_secret,
+-            group.group_epoch_secrets().init_secret(),
+-            psks,
+-        )?;
+-        let EpochSecretsResult {
+-            epoch_secrets: provisional_epoch_secrets,
+-            #[cfg(feature = "extensions-draft")]
+-            application_exporter,
+-        } = epoch_secrets_result;
+-        // Calculate the confirmation tag
+-        let confirmation_tag = provisional_epoch_secrets
+-            .confirmation_key()
+-            .tag(
+-                crypto,
+-                ciphersuite,
+-                diff.group_context().confirmed_transcript_hash(),
+-            )
+-            .map_err(LibraryError::unexpected_crypto_error)?;
+-
+-        // Set the confirmation tag
+-        authenticated_content.set_confirmation_tag(confirmation_tag.clone());
+-
+-        diff.update_interim_transcript_hash(ciphersuite, crypto, confirmation_tag.clone())?;
+-
+-        // Build the Welcome (if there are invitations) and the exported
+-        // GroupInfo (if requested).
+-        let (welcome_option, group_info) = build_welcome_and_group_info(
+-            crypto,
+-            ciphersuite,
+-            &diff,
+-            own_leaf_index,
+-            old_signer,
+-            new_signer,
+-            create_group_info,
+-            use_ratchet_tree_extension,
+-            other_extensions,
+-            &confirmation_tag,
+-            welcome_secret,
+-            &provisional_epoch_secrets,
+-            &joiner_secret,
+-            apply_proposals_values.invitation_list,
+-            path_computation_result.plain_path.as_deref(),
+-            &apply_proposals_values.presharedkeys,
+-        )?;
+-
+-        let (provisional_group_epoch_secrets, provisional_message_secrets) =
+-            provisional_epoch_secrets.split_secrets(
+-                serialized_provisional_group_context,
+-                diff.tree_size(),
+-                own_leaf_index,
+-            );
++                let framing_parameters = FramingParameters::new(&outgoing_aad, wire_format);
++
++                // Build AuthenticatedContent
++                let mut authenticated_content = AuthenticatedContent::commit(
++                    framing_parameters,
++                    sender,
++                    commit,
++                    group.public_group.group_context(),
++                    old_signer,
++                )?;
++
++                // Update the confirmed transcript hash using the commit we just created.
++                diff.update_confirmed_transcript_hash(crypto, &authenticated_content)?;
++
++                let (
++                    joiner_secret,
++                    welcome_secret,
++                    epoch_secrets_result,
++                    serialized_provisional_group_context,
++                ) = commit_key_schedule(
++                    crypto,
++                    ciphersuite,
++                    &diff,
++                    path_computation_result.commit_secret,
++                    group.group_epoch_secrets().init_secret(),
++                    psks,
++                )?;
++                let EpochSecretsResult {
++                    epoch_secrets: provisional_epoch_secrets,
++                    #[cfg(feature = "extensions-draft")]
++                    application_exporter,
++                } = epoch_secrets_result;
++                // Calculate the confirmation tag
++                let confirmation_tag = provisional_epoch_secrets
++                    .confirmation_key()
++                    .tag(
++                        crypto,
++                        ciphersuite,
++                        diff.group_context().confirmed_transcript_hash(),
++                    )
++                    .map_err(LibraryError::unexpected_crypto_error)?;
++
++                // Set the confirmation tag
++                authenticated_content.set_confirmation_tag(confirmation_tag.clone());
++
++                diff.update_interim_transcript_hash(ciphersuite, crypto, confirmation_tag.clone())?;
++
++                // Build the Welcome (if there are invitations) and the exported
++                // GroupInfo (if requested).
++                let (welcome_option, group_info) = build_welcome_and_group_info(
++                    crypto,
++                    ciphersuite,
++                    &diff,
++                    own_leaf_index,
++                    old_signer,
++                    new_signer,
++                    create_group_info,
++                    use_ratchet_tree_extension,
++                    other_extensions,
++                    &confirmation_tag,
++                    welcome_secret,
++                    &provisional_epoch_secrets,
++                    &joiner_secret,
++                    apply_proposals_values.invitation_list,
++                    path_computation_result.plain_path.as_deref(),
++                    &apply_proposals_values.presharedkeys,
++                )?;
+ 
+-        #[cfg(feature = "extensions-draft")]
+-        let application_export_tree = ApplicationExportTree::new(application_exporter);
+-        let staged_commit_state = MemberStagedCommitState::new(
+-            provisional_group_epoch_secrets,
+-            provisional_message_secrets,
+-            diff.into_staged_diff(crypto, ciphersuite)?,
+-            path_computation_result.new_keypairs,
+-            // The committer is not allowed to include their own update
+-            // proposal, so there is no extra keypair to store here.
+-            None,
+-            update_path_leaf_node,
++                let (provisional_group_epoch_secrets, provisional_message_secrets) =
++                    provisional_epoch_secrets.split_secrets(
++                        serialized_provisional_group_context,
++                        diff.tree_size(),
++                        own_leaf_index,
++                    );
++
++                #[cfg(feature = "extensions-draft")]
++                let application_export_tree = ApplicationExportTree::new(application_exporter);
++                let staged_commit_state = MemberStagedCommitState::new(
++                    provisional_group_epoch_secrets,
++                    provisional_message_secrets,
++                    diff.into_staged_diff(crypto, ciphersuite)?,
++                    path_computation_result.new_keypairs,
++                    // The committer is not allowed to include their own update
++                    // proposal, so there is no extra keypair to store here.
++                    None,
++                    update_path_leaf_node,
++                    #[cfg(feature = "extensions-draft")]
++                    application_export_tree,
++                    // The committer's `own_leaf_index` is already set to the new
++                    // leaf (in `build_group` for external commits, or unchanged for
++                    // regular commits), so `merge_commit` has nothing to overwrite.
++                    #[cfg(feature = "virtual-clients-draft")]
++                    None,
++                );
++                #[cfg_attr(not(feature = "virtual-clients-draft"), allow(unused_mut))]
++                let mut staged_commit = StagedCommit::new(
++                    proposal_queue,
++                    StagedCommitState::GroupMember(Box::new(staged_commit_state)),
++                    #[cfg(feature = "virtual-clients-draft")]
++                    vc_loaded.as_ref().map(|loaded| loaded.epoch_id.clone()),
++                );
++                #[cfg(feature = "virtual-clients-draft")]
++                {
++                    staged_commit.marks_new_vc_derivation_epoch = marks_new_vc_derivation_epoch;
++                }
++
++                Ok(builder.into_stage(Complete {
++                    result: CreateCommitResult {
++                        commit: authenticated_content,
++                        welcome_option,
++                        staged_commit,
++                        group_info: group_info.filter(|_| create_group_info),
++                    },
++                    original_wire_format_policy: cur_stage
++                        .external_commit_info
++                        .as_ref()
++                        .map(|info| info.wire_format_policy),
++                }))
++            }
++
++            /// Creates a new [`AppDataUpdates`] based on the current state of the
++            /// [`AppDataDictionary`] of the group.
++            ///
++            /// [`AppDataDictionary`]: crate::extensions::AppDataDictionary
+             #[cfg(feature = "extensions-draft")]
+-            application_export_tree,
+-            // The committer's `own_leaf_index` is already set to the new
+-            // leaf (in `build_group` for external commits, or unchanged for
+-            // regular commits), so `merge_commit` has nothing to overwrite.
+-            #[cfg(feature = "virtual-clients-draft")]
+-            None,
+-        );
+-        #[cfg_attr(not(feature = "virtual-clients-draft"), allow(unused_mut))]
+-        let mut staged_commit = StagedCommit::new(
+-            proposal_queue,
+-            StagedCommitState::GroupMember(Box::new(staged_commit_state)),
+-            #[cfg(feature = "virtual-clients-draft")]
+-            vc_loaded.as_ref().map(|loaded| loaded.epoch_id.clone()),
+-        );
+-        #[cfg(feature = "virtual-clients-draft")]
+-        {
+-            staged_commit.marks_new_vc_derivation_epoch = marks_new_vc_derivation_epoch;
+-        }
++            pub fn app_data_dictionary_updater(&self) -> AppDataDictionaryUpdater<'_> {
++                AppDataDictionaryUpdater::new(group_ref(&self.group).context().app_data_dict())
++            }
+ 
+-        Ok(builder.into_stage(Complete {
+-            result: CreateCommitResult {
+-                commit: authenticated_content,
+-                welcome_option,
+-                staged_commit,
+-                group_info: group_info.filter(|_| create_group_info),
+-            },
+-            original_wire_format_policy: cur_stage
+-                .external_commit_info
+-                .as_ref()
+-                .map(|info| info.wire_format_policy),
+-        }))
+-    }
++            /// Sets the [`AppDataUpdates`] that contain the changes made by the AppDataUpdate proposals
++            #[cfg(feature = "extensions-draft")]
++            pub fn with_app_data_dictionary_updates(
++                &mut self,
++                app_data_dictionary_updates: Option<AppDataUpdates>,
++            ) {
++                self.stage.app_data_dictionary_updates = app_data_dictionary_updates;
++            }
+ 
+-    /// Creates a new [`AppDataUpdates`] based on the current state of the
+-    /// [`AppDataDictionary`] of the group.
+-    ///
+-    /// [`AppDataDictionary`]: crate::extensions::AppDataDictionary
+-    #[cfg(feature = "extensions-draft")]
+-    pub fn app_data_dictionary_updater(&self) -> AppDataDictionaryUpdater<'_> {
+-        AppDataDictionaryUpdater::new(self.group.borrow().context().app_data_dict())
+-    }
++            /// Returns an iterator over all AppDataUpdate proposals in the proposal store of the group
++            #[cfg(feature = "extensions-draft")]
++            pub fn app_data_update_proposals(&self) -> impl Iterator<Item = &AppDataUpdateProposal> {
++                let proposal_store_proposals = group_ref(&self.group)
++                    .proposal_store()
++                    .proposals()
++                    .map(|queued_proposal| queued_proposal.proposal());
+ 
+-    /// Sets the [`AppDataUpdates`] that contain the changes made by the AppDataUpdate proposals
+-    #[cfg(feature = "extensions-draft")]
+-    pub fn with_app_data_dictionary_updates(
+-        &mut self,
+-        app_data_dictionary_updates: Option<AppDataUpdates>,
+-    ) {
+-        self.stage.app_data_dictionary_updates = app_data_dictionary_updates;
+-    }
++                // The proposals in the proposal store come earlier than the own_proposals.
++                let all_proposals = proposal_store_proposals.chain(self.stage.own_proposals.iter());
+ 
+-    /// Returns an iterator over all AppDataUpdate proposals in the proposal store of the group
+-    #[cfg(feature = "extensions-draft")]
+-    pub fn app_data_update_proposals(&self) -> impl Iterator<Item = &AppDataUpdateProposal> {
+-        let proposal_store_proposals = self
+-            .group
+-            .borrow()
+-            .proposal_store()
+-            .proposals()
+-            .map(|queued_proposal| queued_proposal.proposal());
+-
+-        // The proposals in the proposal store come earlier than the own_proposals.
+-        let all_proposals = proposal_store_proposals.chain(self.stage.own_proposals.iter());
+-
+-        // Filter for AppDataUpdate proposals
+-        let mut app_data_update_proposals: Vec<&AppDataUpdateProposal> = all_proposals
+-            .filter_map(|proposal| match proposal {
+-                Proposal::AppDataUpdate(proposal) => Some(proposal.as_ref()),
+-                _ => None,
+-            })
+-            .collect();
++                // Filter for AppDataUpdate proposals
++                let mut app_data_update_proposals: Vec<&AppDataUpdateProposal> = all_proposals
++                    .filter_map(|proposal| match proposal {
++                        Proposal::AppDataUpdate(proposal) => Some(proposal.as_ref()),
++                        _ => None,
++                    })
++                    .collect();
+ 
+-        app_data_update_proposals.sort_by_key(|prop| prop.component_id());
+-        app_data_update_proposals.into_iter()
+-    }
++                app_data_update_proposals.sort_by_key(|prop| prop.component_id());
++                app_data_update_proposals.into_iter()
++            }
++        }
++    };
+ }
+ 
++impl_commit_builder_loaded_psks!('a, &'a mut MlsGroup);
++impl_commit_builder_loaded_psks!('a, MlsGroup);
++
+ // Impls that apply only to regular commits.
+ impl CommitBuilder<'_, Complete, &mut MlsGroup> {
+     #[cfg(test)]

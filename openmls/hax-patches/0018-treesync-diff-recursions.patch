@@ -1,0 +1,306 @@
+    Aeneas limitation avoided: nested borrows in loops ("Found a case of
+    unsupported nested borrows", "Nested borrows are not supported yet"). Aeneas
+    can't compute the fixed point of (or join the exits of) a loop which
+    - iterates over a slice whose elements contain borrows (`&[&EncryptionKeyPair]`,
+      `&[(TreeNodeIndex, NodeReference<'_>)]`, the `(ParentNodeIndex,
+      &TreeSyncParentNode)` items of `AbDiff::parents`): even an index-based loop
+      fails, as indexing such a slice projects the nested borrows; or
+    - calls a method of `self.diff` (`&AbDiff<'a, ..>`: the region abstraction of
+      `'a` holds a projection of the shared borrows nested in the `&AbDiff`).
+    Recursive functions have no loop and are translated.
+
+    This replaces four loops of `treesync/diff.rs` with recursions over slices:
+    - `TreeSyncDiff::resolution`: the loop over the unmerged leaves of a parent node
+      is the new helper `TreeSyncDiff::push_unmerged_leaves` (same pushes to the
+      resolution, in the same order; same `debug_assert!`);
+    - `TreeSyncDiff::verify_parent_hashes`: the parent nodes yielded by
+      `self.diff.parents()` are collected in a `Vec` (the iterator only reads the
+      tree), and the loop body is in the new helper
+      `TreeSyncDiff::verify_parent_hashes_of`, which verifies them in the same
+      order (same crypto calls in the same order, same first error);
+    - `resolution_has_parent_hash` and `find_owned_keypair` (helpers from patch
+      0013): same results (first match, in order).
+
+    The recursions split the slices in halves and recurse on the left half first,
+    so they visit the elements in the same order as the loops and stop at the same
+    point (`?`, `||`, first `Some`), and their depth is logarithmic in the length
+    of the slices (no risk of stack overflow for large trees). The `match`es on
+    `NodeReference` are in tail position (no join after them).
+
+    The treesync unit tests and the tree-validation and TreeKEM test vectors pass
+    on the patched crate.
+
+
+diff --git a/openmls/src/treesync/diff.rs b/openmls/src/treesync/diff.rs
+index 9602598cc..9f67333b8 100644
+--- a/openmls/src/treesync/diff.rs
++++ b/openmls/src/treesync/diff.rs
+@@ -582,19 +582,11 @@ impl TreeSyncDiff<'_> {
+                             TreeNodeIndex::Parent(parent_index),
+                             NodeReference::Parent(parent),
+                         )];
+-                        for leaf_index in parent.unmerged_leaves() {
+-                            if !excluded_indices.contains(&leaf_index) {
+-                                let leaf = self.diff.leaf(*leaf_index);
+-                                if let Some(leaf_node) = leaf.node() {
+-                                    resolution.push((
+-                                        TreeNodeIndex::Leaf(*leaf_index),
+-                                        NodeReference::Leaf(leaf_node),
+-                                    ))
+-                                } else {
+-                                    debug_assert!(false, "Unmerged leaves should not be blank.");
+-                                }
+-                            }
+-                        }
++                        self.push_unmerged_leaves(
++                            parent.unmerged_leaves(),
++                            excluded_indices,
++                            &mut resolution,
++                        );
+                         resolution
+                     }
+                     None => {
+@@ -612,6 +604,45 @@ impl TreeSyncDiff<'_> {
+         }
+     }
+ 
++    /// Helper function of [`Self::resolution`]: pushes the (non-blank) leaves
++    /// of `unmerged_leaves` which are not in `excluded_indices` to
++    /// `resolution`, in order.
++    ///
++    /// This is a recursion instead of a loop over `unmerged_leaves`: Aeneas
++    /// can't join the contexts of a loop calling a method of `self.diff`
++    /// (nested borrows: `&AbDiff<'a, ..>`). The recursion splits the slice in
++    /// halves, so that its depth is logarithmic in the number of unmerged
++    /// leaves.
++    fn push_unmerged_leaves<'s>(
++        &'s self,
++        unmerged_leaves: &[LeafNodeIndex],
++        excluded_indices: &HashSet<&LeafNodeIndex>,
++        resolution: &mut Vec<(TreeNodeIndex, NodeReference<'s>)>,
++    ) {
++        match unmerged_leaves.len() {
++            0 => {}
++            1 => {
++                let leaf_index = &unmerged_leaves[0];
++                if !excluded_indices.contains(&leaf_index) {
++                    let leaf = self.diff.leaf(*leaf_index);
++                    if let Some(leaf_node) = leaf.node() {
++                        resolution.push((
++                            TreeNodeIndex::Leaf(*leaf_index),
++                            NodeReference::Leaf(leaf_node),
++                        ))
++                    } else {
++                        debug_assert!(false, "Unmerged leaves should not be blank.");
++                    }
++                }
++            }
++            len => {
++                let (left, right) = unmerged_leaves.split_at(len / 2);
++                self.push_unmerged_leaves(left, excluded_indices, resolution);
++                self.push_unmerged_leaves(right, excluded_indices, resolution);
++            }
++        }
++    }
++
+     /// Compute the resolution of the copath of the leaf node corresponding to
+     /// the given leaf index. This includes the neighbour of the given leaf. If
+     /// an exclusion list is given, do not add the public keys of the leaves
+@@ -703,55 +734,84 @@ impl TreeSyncDiff<'_> {
+         //
+         // The parent hash for a given node is valid, when exactly one descendant
+         // carries the parent hash it its parent hash field.
+-        for (parent_index, tree_sync_parent_node) in self.diff.parents() {
+-            if let Some(parent_node) = tree_sync_parent_node.node() {
+-                // We consider both children of the parent node. One of them
+-                // takes the role of the descendant, whose resolution carries
+-                // the parent hash. The other one is the descendants sibling,
+-                // whose original tree hash is used to compute the parent hash.
+-                let left_child = self.diff.left_child(parent_index);
+-                let right_child = self.diff.right_child(parent_index);
+-
+-                // We exclude the unmerged leaves from the parent node for the
+-                // following computations. Those leaves were obviously added
+-                // after the parent node was populated during a commit and must
+-                // therefore be removed to recreate the tree state at the time
+-                // of the commit.
+-                let exclusion_list = HashSet::from_iter(parent_node.unmerged_leaves().iter());
+-
+-                // Compute the original tree hash (oth) for the left and right child.
+-                let oth_left =
+-                    self.compute_tree_hash(crypto, ciphersuite, left_child, &exclusion_list)?;
+-
+-                let oth_right =
+-                    self.compute_tree_hash(crypto, ciphersuite, right_child, &exclusion_list)?;
+-
+-                // Compute the parent hash for both child roles.
+-                let parent_hash_left =
+-                    parent_node.compute_parent_hash(crypto, ciphersuite, &oth_right)?;
+-
+-                let parent_hash_right =
+-                    parent_node.compute_parent_hash(crypto, ciphersuite, &oth_left)?;
+-
+-                // Compute the resolution for both children.
+-                let left_resolution = self.resolution(left_child, &exclusion_list);
+-
+-                let right_resolution = self.resolution(right_child, &exclusion_list);
+-
+-                // Find parent hash in the left resolution.
+-                let left_descendant =
+-                    resolution_has_parent_hash(&left_resolution, &parent_hash_left);
+-
+-                // Find parent hash in the right resolution.
+-                let right_descendant =
+-                    resolution_has_parent_hash(&right_resolution, &parent_hash_right);
++        let parents: Vec<(ParentNodeIndex, &TreeSyncParentNode)> = self.diff.parents().collect();
++        self.verify_parent_hashes_of(crypto, ciphersuite, &parents)
++    }
+ 
+-                // If one of the parent hashes is in the resolution of the
+-                // other child, the parent hash is valid.
+-                if !left_descendant ^ right_descendant {
+-                    return Err(TreeSyncParentHashError::InvalidParentHash);
++    /// Helper function of [`Self::verify_parent_hashes`]: verifies the parent
++    /// hashes of the nodes of `parents`, in order.
++    ///
++    /// This is a recursion instead of a loop over `self.diff.parents()`: Aeneas
++    /// can't join the contexts of a loop over values containing borrows, which
++    /// calls methods of `self.diff` (nested borrows: `&AbDiff<'a, ..>`). The
++    /// recursion splits the slice in halves (its depth is logarithmic in the
++    /// number of parents) and explores the left half first, so that the nodes
++    /// are verified in the same order as in the loop (in particular, the same
++    /// error is returned, and the crypto provider is called in the same order).
++    fn verify_parent_hashes_of(
++        &self,
++        crypto: &impl OpenMlsCrypto,
++        ciphersuite: Ciphersuite,
++        parents: &[(ParentNodeIndex, &TreeSyncParentNode)],
++    ) -> Result<(), TreeSyncParentHashError> {
++        match parents.len() {
++            0 => {}
++            1 => {
++                let (parent_index, tree_sync_parent_node) = parents[0];
++                if let Some(parent_node) = tree_sync_parent_node.node() {
++                    // We consider both children of the parent node. One of them
++                    // takes the role of the descendant, whose resolution carries
++                    // the parent hash. The other one is the descendants sibling,
++                    // whose original tree hash is used to compute the parent hash.
++                    let left_child = self.diff.left_child(parent_index);
++                    let right_child = self.diff.right_child(parent_index);
++
++                    // We exclude the unmerged leaves from the parent node for the
++                    // following computations. Those leaves were obviously added
++                    // after the parent node was populated during a commit and must
++                    // therefore be removed to recreate the tree state at the time
++                    // of the commit.
++                    let exclusion_list = HashSet::from_iter(parent_node.unmerged_leaves().iter());
++
++                    // Compute the original tree hash (oth) for the left and right child.
++                    let oth_left =
++                        self.compute_tree_hash(crypto, ciphersuite, left_child, &exclusion_list)?;
++
++                    let oth_right =
++                        self.compute_tree_hash(crypto, ciphersuite, right_child, &exclusion_list)?;
++
++                    // Compute the parent hash for both child roles.
++                    let parent_hash_left =
++                        parent_node.compute_parent_hash(crypto, ciphersuite, &oth_right)?;
++
++                    let parent_hash_right =
++                        parent_node.compute_parent_hash(crypto, ciphersuite, &oth_left)?;
++
++                    // Compute the resolution for both children.
++                    let left_resolution = self.resolution(left_child, &exclusion_list);
++
++                    let right_resolution = self.resolution(right_child, &exclusion_list);
++
++                    // Find parent hash in the left resolution.
++                    let left_descendant =
++                        resolution_has_parent_hash(&left_resolution, &parent_hash_left);
++
++                    // Find parent hash in the right resolution.
++                    let right_descendant =
++                        resolution_has_parent_hash(&right_resolution, &parent_hash_right);
++
++                    // If one of the parent hashes is in the resolution of the
++                    // other child, the parent hash is valid.
++                    if !left_descendant ^ right_descendant {
++                        return Err(TreeSyncParentHashError::InvalidParentHash);
++                    }
+                 }
+             }
++            len => {
++                let (left, right) = parents.split_at(len / 2);
++                self.verify_parent_hashes_of(crypto, ciphersuite, left)?;
++                self.verify_parent_hashes_of(crypto, ciphersuite, right)?;
++            }
+         }
+         Ok(())
+     }
+@@ -1041,18 +1101,36 @@ fn common_prefix(x_path: &[ParentNodeIndex], y_path: &[ParentNodeIndex]) -> Vec<
+ // [`TreeSyncDiff::verify_parent_hashes`] are loops in separate functions instead
+ // of `iter().find(..)`: Aeneas can't translate the signature of `Iterator::find`
+ // for slice iterators, nor returns inside nested loops.
++//
++// They are recursions instead of loops: Aeneas can't join the contexts of a loop
++// over a slice whose elements contain borrows (nested borrows). The recursions
++// split the slices in halves (so that their depth is logarithmic in the length
++// of the slices) and explore the left half first, so that they return the same
++// elements as the loops.
+ 
+ /// Returns the first key pair of `owned_keys` with public key `pk`, if any.
+ fn find_owned_keypair<'k, 'a>(
+     owned_keys: &'k [&'a EncryptionKeyPair],
+     pk: &EncryptionKey,
+ ) -> Option<&'k &'a EncryptionKeyPair> {
+-    for owned_keypair in owned_keys.iter() {
+-        if owned_keypair.public_key() == pk {
+-            return Some(owned_keypair);
++    match owned_keys.len() {
++        0 => None,
++        1 => {
++            let owned_keypair = &owned_keys[0];
++            if owned_keypair.public_key() == pk {
++                Some(owned_keypair)
++            } else {
++                None
++            }
++        }
++        len => {
++            let (left, right) = owned_keys.split_at(len / 2);
++            match find_owned_keypair(left, pk) {
++                Some(owned_keypair) => Some(owned_keypair),
++                None => find_owned_keypair(right, pk),
++            }
+         }
+     }
+-    None
+ }
+ 
+ /// Returns whether a node of `resolution` has parent hash `parent_hash`.
+@@ -1060,17 +1138,19 @@ fn resolution_has_parent_hash(
+     resolution: &[(TreeNodeIndex, NodeReference<'_>)],
+     parent_hash: &[u8],
+ ) -> bool {
+-    for (_, node) in resolution.iter() {
+-        let found = match node {
++    match resolution.len() {
++        0 => false,
++        1 => match &resolution[0].1 {
+             NodeReference::Leaf(leaf) => match leaf.parent_hash() {
+                 Some(leaf_parent_hash) => leaf_parent_hash == parent_hash,
+                 None => false,
+             },
+             NodeReference::Parent(parent) => parent.parent_hash() == parent_hash,
+-        };
+-        if found {
+-            return true;
++        },
++        len => {
++            let (left, right) = resolution.split_at(len / 2);
++            resolution_has_parent_hash(left, parent_hash)
++                || resolution_has_parent_hash(right, parent_hash)
+         }
+     }
+-    false
+ }

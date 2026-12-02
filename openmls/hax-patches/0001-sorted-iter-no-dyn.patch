@@ -1,0 +1,102 @@
+    binary_tree: sorted_iter over two iterator types, no Box<dyn Iterator>
+
+    `AbDiff::raw_parents` / `raw_leaves` boxed both input iterators as
+    `Box<dyn Iterator<Item = (_, &_)>>` only to give them the same type for
+    `sorted_iter`. Aeneas cannot translate a cast to a `Box<dyn ...>` whose value
+    contains borrows ("Unimplemented use of dynamic traits"), so both functions
+    (and the tree-diff iteration built on them) failed to extract. Make
+    `sorted_iter` / `SortedIter` generic over two iterator types with the same
+    item type and pass the iterators directly: no allocation, no dyn, same
+    behaviour (the `binary_tree` unit tests pass).
+
+
+diff --git a/openmls/src/binary_tree/array_representation/diff.rs b/openmls/src/binary_tree/array_representation/diff.rs
+index 52437c651..53a8111ce 100644
+--- a/openmls/src/binary_tree/array_representation/diff.rs
++++ b/openmls/src/binary_tree/array_representation/diff.rs
+@@ -215,14 +215,10 @@ impl<L: Clone + Debug + Default, P: Clone + Debug + Default> AbDiff<'_, L, P> {
+         // sure that we don't add parents from the original parents that are
+         // also in the diff.
+ 
+-        // Harmonize the iterator types
+-        let a_iter = Box::new(diff_parents) as Box<dyn Iterator<Item = (ParentNodeIndex, &P)>>;
+-        let b_iter = Box::new(original_parents) as Box<dyn Iterator<Item = (ParentNodeIndex, &P)>>;
+-
+         // We only compare indices, not the actual parents
+         let cmp = |&(x, _): &(ParentNodeIndex, &P)| x;
+ 
+-        sorted_iter(a_iter, b_iter, cmp, parent_count)
++        sorted_iter(diff_parents, original_parents, cmp, parent_count)
+     }
+ 
+     /// Returns an iterator over a tuple of the leaf index and a reference to a
+@@ -245,14 +241,10 @@ impl<L: Clone + Debug + Default, P: Clone + Debug + Default> AbDiff<'_, L, P> {
+         // we don't add leaves from the original leaves that are also in the
+         // diff.
+ 
+-        // Harmonize the iterator types
+-        let a_iter = Box::new(diff_leaves) as Box<dyn Iterator<Item = (LeafNodeIndex, &L)>>;
+-        let b_iter = Box::new(original_leaves) as Box<dyn Iterator<Item = (LeafNodeIndex, &L)>>;
+-
+         // We only compare indices, not the actual leaves
+         let cmp = |&(x, _): &(LeafNodeIndex, &L)| x;
+ 
+-        sorted_iter(a_iter, b_iter, cmp, leaf_count)
++        sorted_iter(diff_leaves, original_leaves, cmp, leaf_count)
+     }
+ 
+     /// Returns an iterator over a tuple of the leaf index and a reference to a
+diff --git a/openmls/src/binary_tree/array_representation/sorted_iter.rs b/openmls/src/binary_tree/array_representation/sorted_iter.rs
+index 5038d5f47..e41aa5c84 100644
+--- a/openmls/src/binary_tree/array_representation/sorted_iter.rs
++++ b/openmls/src/binary_tree/array_representation/sorted_iter.rs
+@@ -1,7 +1,8 @@
+ //! Sorted iterator
+ //!
+ //! The [`SortedIter`] struct represents an iterator that produces a sorted
+-//! sequence of elements from two sorted input iterators, `a` and `b`. The
++//! sequence of elements from two sorted input iterators, `a` and `b` (of
++//! possibly different types, with the same item type). The
+ //! elements in the output sequence are sorted according to a comparison
+ //! function `cmp` that is provided as an argument to the [`sorted_iter`]
+ //! function, which creates an instance of [`SortedIter`].
+@@ -20,22 +21,24 @@ use std::iter::Peekable;
+ 
+ /// Iterator that produces a sorted sequence of elements from two input
+ /// iterators.
+-pub struct SortedIter<I, E, F>
++pub struct SortedIter<I, J, E, F>
+ where
+     I: Iterator,
++    J: Iterator<Item = I::Item>,
+     E: Ord,
+     F: Fn(&I::Item) -> E,
+ {
+     a: Peekable<I>,
+-    b: Peekable<I>,
++    b: Peekable<J>,
+     cmp: F,
+     size: usize,
+     counter: usize,
+ }
+ 
+-impl<I, E, F> Iterator for SortedIter<I, E, F>
++impl<I, J, E, F> Iterator for SortedIter<I, J, E, F>
+ where
+     I: Iterator,
++    J: Iterator<Item = I::Item>,
+     E: Ord,
+     F: Fn(&I::Item) -> E,
+ {
+@@ -76,9 +79,10 @@ where
+ }
+ 
+ /// Create a new [`SortedIter`] from two input iterators.
+-pub fn sorted_iter<I, E, F>(a: I, b: I, cmp: F, size: usize) -> SortedIter<I, E, F>
++pub fn sorted_iter<I, J, E, F>(a: I, b: J, cmp: F, size: usize) -> SortedIter<I, J, E, F>
+ where
+     I: Iterator,
++    J: Iterator<Item = I::Item>,
+     E: Ord,
+     F: Fn(&I::Item) -> E,
+ {

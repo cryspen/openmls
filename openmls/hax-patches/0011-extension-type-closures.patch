@@ -1,0 +1,87 @@
+    Aeneas limitation avoided: "Unimplemented: found an occurrence of a lifetime
+    constraint relating a higher-ranked lifetime to a free lifetime"
+    (`FnMut`/`FnOnce` shims of the function item `Extension::extension_type`).
+
+    `.map(Extension::extension_type)` passes the function item, whose type is
+    higher-ranked (`for<'a> fn(&'a Extension) -> ExtensionType`), as a closure:
+    Aeneas rejects the signatures of the generated `call_mut`/`call_once` shims,
+    and the callers (`GroupInfoTBS::new`, `LeafNodeConstraints::*`,
+    `Capabilities::*`, the `TryFrom<Extensions<AnyObject>>` impls) fail.
+
+    This replaces the function item with the equivalent closure
+    `|extension: &Extension| extension.extension_type()` (the type annotation keeps
+    the `Extension` imports used). Behaviour is unchanged.
+
+
+diff --git a/openmls/src/extensions/mod.rs b/openmls/src/extensions/mod.rs
+index 2860173f9..7d770453b 100644
+--- a/openmls/src/extensions/mod.rs
++++ b/openmls/src/extensions/mod.rs
+@@ -889,7 +889,7 @@ macro_rules! impl_from_extensions_validator {
+                 value
+                     .unique
+                     .iter()
+-                    .map(Extension::extension_type)
++                    .map(|extension: &Extension| extension.extension_type())
+                     .try_for_each(<$validator as ExtensionValidator>::validate_extension_type)?;
+ 
+                 Ok(Extensions {
+diff --git a/openmls/src/messages/group_info.rs b/openmls/src/messages/group_info.rs
+index a5b733b5a..82033446c 100644
+--- a/openmls/src/messages/group_info.rs
++++ b/openmls/src/messages/group_info.rs
+@@ -285,7 +285,10 @@ impl GroupInfoTBS {
+         signer: LeafNodeIndex,
+     ) -> Result<Self, InvalidExtensionError> {
+         // validate the extensions
+-        for extension_type in extensions.iter().map(Extension::extension_type) {
++        for extension_type in extensions
++            .iter()
++            .map(|extension: &Extension| extension.extension_type())
++        {
+             if extension_type.is_valid_in_group_info() == Some(false) {
+                 return Err(InvalidExtensionError::ExtensionTypeNotValidInGroupInfo(
+                     ExtensionTypeNotValidInGroupInfoError(extension_type),
+diff --git a/openmls/src/treesync/node/leaf_node.rs b/openmls/src/treesync/node/leaf_node.rs
+index 727bbaa9c..0ccf701b5 100644
+--- a/openmls/src/treesync/node/leaf_node.rs
++++ b/openmls/src/treesync/node/leaf_node.rs
+@@ -155,8 +155,11 @@ impl LeafNodeConstraints {
+             self.required_capabilities
+                 .push(required_capabilities.clone());
+         }
+-        self.group_context_extensions
+-            .extend(extensions.iter().map(Extension::extension_type));
++        self.group_context_extensions.extend(
++            extensions
++                .iter()
++                .map(|extension: &Extension| extension.extension_type()),
++        );
+     }
+ 
+     /// Check `capabilities` against the constraints.
+diff --git a/openmls/src/treesync/node/leaf_node/capabilities.rs b/openmls/src/treesync/node/leaf_node/capabilities.rs
+index 208f6d9db..18b7b07b9 100644
+--- a/openmls/src/treesync/node/leaf_node/capabilities.rs
++++ b/openmls/src/treesync/node/leaf_node/capabilities.rs
+@@ -286,7 +286,7 @@ impl Capabilities {
+     ) -> bool {
+         let mut required = extensions
+             .iter()
+-            .map(Extension::extension_type)
++            .map(|extension: &Extension| extension.extension_type())
+             .filter(|e| !e.is_default())
+             .peekable();
+ 
+@@ -391,7 +391,10 @@ impl Capabilities {
+     }
+ 
+     fn widen_for_extensions(&mut self, extensions: &Extensions<impl ExtensionValidator>) {
+-        for extension_type in extensions.iter().map(Extension::extension_type) {
++        for extension_type in extensions
++            .iter()
++            .map(|extension: &Extension| extension.extension_type())
++        {
+             if !extension_type.is_default() && !self.extensions.contains(&extension_type) {
+                 self.extensions.push(extension_type);
+             }

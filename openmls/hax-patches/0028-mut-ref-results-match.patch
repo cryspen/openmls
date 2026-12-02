@@ -1,0 +1,201 @@
+    Aeneas mistranslates `?` / `ok_or` / `map_err` instantiated with `&mut`
+    references. Use explicit `match` in: `message_secrets_for_epoch_mut`,
+    `DecryptedMessage::from_inbound_ciphertext`,
+    `SecretTree::initialize_sender_ratchets` (2 sites), `prepare_decryption`,
+    `apply_decryption_update`, `secret_for_encryption`,
+    `delete_own_secret_for_generation`, `set_node` (2 sites),
+    `DecryptionRatchet::consume`, `DualUseRatchet::consume`. Same behaviour.
+
+
+diff --git a/openmls/src/framing/validation.rs b/openmls/src/framing/validation.rs
+index e281111f0..77be52d62 100644
+--- a/openmls/src/framing/validation.rs
++++ b/openmls/src/framing/validation.rs
+@@ -204,9 +204,10 @@ impl DecryptedMessage {
+             Some(ctx) if own_sender => Some(ctx),
+             _ => None,
+         };
+-        let message_secrets = group
+-            .message_secrets_for_epoch_mut(ciphertext.epoch())
+-            .map_err(|_| MessageDecryptionError::AeadError)?;
++        let message_secrets = match group.message_secrets_for_epoch_mut(ciphertext.epoch()) {
++            Ok(message_secrets) => message_secrets,
++            Err(_) => return Err(MessageDecryptionError::AeadError.into()),
++        };
+         let generation = sender_data.generation;
+         let decryption_secret = message_secrets.secret_tree_mut().prepare_decryption(
+             ciphersuite,
+diff --git a/openmls/src/group/mls_group/mod.rs b/openmls/src/group/mls_group/mod.rs
+index 102ae9549..0989b32eb 100644
+--- a/openmls/src/group/mls_group/mod.rs
++++ b/openmls/src/group/mls_group/mod.rs
+@@ -751,9 +751,10 @@ impl MlsGroup {
+         epoch: GroupEpoch,
+     ) -> Result<&mut MessageSecrets, SecretTreeError> {
+         if epoch < self.context().epoch() {
+-            self.message_secrets_store
+-                .secrets_for_epoch_mut(epoch)
+-                .ok_or(SecretTreeError::TooDistantInThePast)
++            match self.message_secrets_store.secrets_for_epoch_mut(epoch) {
++                Some(message_secrets) => Ok(message_secrets),
++                None => Err(SecretTreeError::TooDistantInThePast),
++            }
+         } else {
+             Ok(self.message_secrets_store.message_secrets_mut())
+         }
+diff --git a/openmls/src/tree/dual_use_ratchet.rs b/openmls/src/tree/dual_use_ratchet.rs
+index 18d59a902..afe47852e 100644
+--- a/openmls/src/tree/dual_use_ratchet.rs
++++ b/openmls/src/tree/dual_use_ratchet.rs
+@@ -260,10 +260,11 @@ impl DualUseRatchet {
+                 );
+             }
+             PeekedDualUseGeneration::Past { generation } => {
+-                self.past_secrets
+-                    .get_mut(&generation)
+-                    .ok_or(SecretTreeError::SecretReuseError)?
+-                    .take_for_decryption()?;
++                let past_secret = match self.past_secrets.get_mut(&generation) {
++                    Some(past_secret) => past_secret,
++                    None => return Err(SecretTreeError::SecretReuseError),
++                };
++                past_secret.take_for_decryption()?;
+             }
+         }
+         self.prune_past_secrets(configuration);
+diff --git a/openmls/src/tree/secret_tree.rs b/openmls/src/tree/secret_tree.rs
+index e4880dade..b66dbfd3c 100644
+--- a/openmls/src/tree/secret_tree.rs
++++ b/openmls/src/tree/secret_tree.rs
+@@ -335,14 +335,14 @@ impl SecretTree {
+             )
+         };
+ 
+-        *self
+-            .handshake_sender_ratchets
+-            .get_mut(index.usize())
+-            .ok_or(SecretTreeError::IndexOutOfBounds)? = Some(handshake_sender_ratchet);
+-        *self
+-            .application_sender_ratchets
+-            .get_mut(index.usize())
+-            .ok_or(SecretTreeError::IndexOutOfBounds)? = Some(application_sender_ratchet);
++        match self.handshake_sender_ratchets.get_mut(index.usize()) {
++            Some(slot) => *slot = Some(handshake_sender_ratchet),
++            None => return Err(SecretTreeError::IndexOutOfBounds),
++        }
++        match self.application_sender_ratchets.get_mut(index.usize()) {
++            Some(slot) => *slot = Some(application_sender_ratchet),
++            None => return Err(SecretTreeError::IndexOutOfBounds),
++        }
+ 
+         // Delete leaf node
+         self.set_node(index.into(), None)
+@@ -379,7 +379,13 @@ impl SecretTree {
+             log::trace!("   initialize sender ratchets");
+             self.initialize_sender_ratchets(ciphersuite, crypto, index)?;
+         }
+-        let (decryption_secret, peeked) = match self.ratchet_mut(index, secret_type)? {
++        // Explicit match: `?` on a `Result<&mut _, _>` is not supported by the extraction.
++        #[allow(clippy::question_mark)]
++        let ratchet = match self.ratchet_mut(index, secret_type) {
++            Ok(ratchet) => ratchet,
++            Err(e) => return Err(e),
++        };
++        let (decryption_secret, peeked) = match ratchet {
+             SenderRatchet::EncryptionRatchet(_) => {
+                 log::error!("This is the wrong ratchet type.");
+                 return Err(SecretTreeError::RatchetTypeError);
+@@ -418,7 +424,12 @@ impl SecretTree {
+         update: PendingRatchetUpdate,
+         configuration: &SenderRatchetConfiguration,
+     ) -> Result<(), SecretTreeError> {
+-        let ratchet = self.ratchet_mut(update.index, update.secret_type)?;
++        // Explicit match: `?` on a `Result<&mut _, _>` is not supported by the extraction.
++        #[allow(clippy::question_mark)]
++        let ratchet = match self.ratchet_mut(update.index, update.secret_type) {
++            Ok(ratchet) => ratchet,
++            Err(e) => return Err(e),
++        };
+         match (ratchet, *update.peeked) {
+             (
+                 SenderRatchet::DecryptionRatchet(dec_ratchet),
+@@ -471,7 +482,13 @@ impl SecretTree {
+         if self.ratchet_opt(index, secret_type)?.is_none() {
+             self.initialize_sender_ratchets(ciphersuite, crypto, index)?;
+         }
+-        match self.ratchet_mut(index, secret_type)? {
++        // Explicit match: `?` on a `Result<&mut _, _>` is not supported by the extraction.
++        #[allow(clippy::question_mark)]
++        let ratchet = match self.ratchet_mut(index, secret_type) {
++            Ok(ratchet) => ratchet,
++            Err(e) => return Err(e),
++        };
++        match ratchet {
+             SenderRatchet::DecryptionRatchet(_) => {
+                 log::error!("Invalid ratchet type. Got decryption, expected encryption.");
+                 Err(SecretTreeError::RatchetTypeError)
+@@ -492,7 +509,13 @@ impl SecretTree {
+         secret_type: SecretType,
+         generation: Generation,
+     ) -> Result<(), SecretTreeError> {
+-        match self.ratchet_mut(self.own_index, secret_type)? {
++        // Explicit match: `?` on a `Result<&mut _, _>` is not supported by the extraction.
++        #[allow(clippy::question_mark)]
++        let ratchet = match self.ratchet_mut(self.own_index, secret_type) {
++            Ok(ratchet) => ratchet,
++            Err(e) => return Err(e),
++        };
++        match ratchet {
+             SenderRatchet::DualUse(dual_ratchet) => {
+                 dual_ratchet.delete_secret_for_generation(generation);
+                 Ok(())
+@@ -701,16 +724,16 @@ impl SecretTree {
+     ) -> Result<(), SecretTreeError> {
+         match index {
+             TreeNodeIndex::Leaf(leaf_index) => {
+-                *self
+-                    .leaf_nodes
+-                    .get_mut(leaf_index.usize())
+-                    .ok_or(SecretTreeError::IndexOutOfBounds)? = node;
++                match self.leaf_nodes.get_mut(leaf_index.usize()) {
++                    Some(slot) => *slot = node,
++                    None => return Err(SecretTreeError::IndexOutOfBounds),
++                }
+             }
+             TreeNodeIndex::Parent(parent_index) => {
+-                *self
+-                    .parent_nodes
+-                    .get_mut(parent_index.usize())
+-                    .ok_or(SecretTreeError::IndexOutOfBounds)? = node;
++                match self.parent_nodes.get_mut(parent_index.usize()) {
++                    Some(slot) => *slot = node,
++                    None => return Err(SecretTreeError::IndexOutOfBounds),
++                }
+             }
+         }
+         Ok(())
+diff --git a/openmls/src/tree/sender_ratchet.rs b/openmls/src/tree/sender_ratchet.rs
+index b009dde73..b0bb4b023 100644
+--- a/openmls/src/tree/sender_ratchet.rs
++++ b/openmls/src/tree/sender_ratchet.rs
+@@ -364,12 +364,14 @@ impl DecryptionRatchet {
+             }
+             PeekedGeneration::Past { generation } => {
+                 let index = self.past_secret_index(generation)?;
+-                self.past_secrets
+-                    .get_mut(index)
+-                    .ok_or(SecretTreeError::IndexOutOfBounds)?
+-                    // We use take here to replace the entry in the
+-                    // `past_secrets` with `None`, thus achieving FS for that
+-                    // secret.
++                let past_secret = match self.past_secrets.get_mut(index) {
++                    Some(past_secret) => past_secret,
++                    None => return Err(SecretTreeError::IndexOutOfBounds),
++                };
++                // We use take here to replace the entry in the
++                // `past_secrets` with `None`, thus achieving FS for that
++                // secret.
++                past_secret
+                     .take()
+                     .map(|_| ())
+                     .ok_or(SecretTreeError::SecretReuseError)

@@ -1,0 +1,452 @@
+    Limitation avoided: Lean "expected a product type" from `?`
+    (`Try::branch` / `FromResidual::from_residual`) on
+    `Result<CommitBuilder<.., &mut MlsGroup>, E>`, which needs a backward
+    function the core model does not have. 0031 only covered the CommitBuilder
+    impls.
+
+    Changes: `?` replaced by `cb_try!` (awaits and chains bound to locals first)
+    in `BranchGroupBuilder::build_branch`, `ReInitGroupBuilder::build_reinit`,
+    `MlsGroup::{swap_members, add_members_without_update, remove_members,
+    commit_to_pending_proposals, update_group_context_extensions, self_update,
+    self_update_with_new_signer}`, `MlsGroup::join_by_external_commit` in
+    creation.rs and `RebootBuilder::finish`. `cb_try!` is now
+    re-exported `pub(crate)` without the cfg gate.
+
+    Behaviour is unchanged: `cb_try!` is the match and `From` conversion that
+    `?` desugars to, and evaluation order is kept.
+
+
+diff --git a/openmls/src/group/fork_resolution/reboot.rs b/openmls/src/group/fork_resolution/reboot.rs
+index aba11dbf1..cd7628ba2 100644
+--- a/openmls/src/group/fork_resolution/reboot.rs
++++ b/openmls/src/group/fork_resolution/reboot.rs
+@@ -8,7 +8,7 @@ use crate::{
+     credentials::CredentialWithKey,
+     extensions::errors::InvalidExtensionError,
+     group::{
+-        commit_builder::{CommitBuilder, CommitMessageBundle, Initial},
++        commit_builder::{cb_try, CommitBuilder, CommitMessageBundle, Initial},
+         mls_group::builder::MlsGroupBuilder,
+         CommitBuilderStageError, CreateCommitError, Extensions, GroupId, Member, MlsGroup,
+         NewGroupError,
+@@ -78,7 +78,9 @@ impl<'a> RebootBuilder<'a> {
+         self,
+         extensions: Extensions<GroupContext>,
+         new_members: Vec<KeyPackage>,
+-        refine_commit_builder: impl FnMut(CommitBuilder<Initial, &mut MlsGroup>) -> CommitBuilder<Initial, &mut MlsGroup>,
++        refine_commit_builder: impl FnMut(
++            CommitBuilder<Initial, &mut MlsGroup>,
++        ) -> CommitBuilder<Initial, &mut MlsGroup>,
+         provider: &Provider,
+         signer: &impl Signer,
+         credential_with_key: CredentialWithKey,
+@@ -89,13 +91,15 @@ impl<'a> RebootBuilder<'a> {
+             .build(provider, signer, credential_with_key)
+             .await?;
+ 
+-        new_group
++        let builder = new_group
+             .commit_builder()
+             .propose_adds(new_members)
+-            .pipe_through(refine_commit_builder)
+-            .load_psks(provider.storage())
+-            .await?
+-            .build(provider.rand(), provider.crypto(), signer, |_| true)?
++            .pipe_through(refine_commit_builder);
++        let loaded = builder.load_psks(provider.storage()).await;
++        let builder = cb_try!(loaded);
++        let built = builder.build(provider.rand(), provider.crypto(), signer, |_| true);
++        let builder = cb_try!(built);
++        builder
+             .stage_commit(provider)
+             .await
+             .map_err(RebootError::CommitBuilderStage)
+diff --git a/openmls/src/group/mls_group/builder.rs b/openmls/src/group/mls_group/builder.rs
+index aab4670dd..744b36fc6 100644
+--- a/openmls/src/group/mls_group/builder.rs
++++ b/openmls/src/group/mls_group/builder.rs
+@@ -1,3 +1,4 @@
++use super::commit_builder::cb_try;
+ use openmls_traits::{crypto::OpenMlsCrypto, signatures::Signer, types::Ciphersuite};
+ use tls_codec::Serialize;
+ 
+@@ -568,23 +569,24 @@ impl BranchGroupBuilder {
+             .build(provider, signer, credential_with_key)
+             .await?;
+ 
+-        let mut builder = group
+-            .commit_builder()
+-            .branch(provider.rand(), &self.branch_info)?
++        let builder = group.commit_builder();
++        let branched = builder.branch(provider.rand(), &self.branch_info);
++        let builder = cb_try!(branched);
++        let mut builder = builder
+             .propose_adds(new_members)
+             .leaf_node_lifetime_policy(self.lifetime_policy);
+         if let Some(extensions) = self.extensions {
+-            builder = builder.propose_group_context_extensions(extensions)?;
++            let proposed = builder.propose_group_context_extensions(extensions);
++            builder = cb_try!(proposed);
+         }
+         if self.force_self_update {
+             builder = builder.force_self_update(true);
+         }
+-        let bundle = builder
+-            .load_psks(provider.storage())
+-            .await?
+-            .build(provider.rand(), provider.crypto(), signer, |_| true)?
+-            .stage_commit(provider)
+-            .await?;
++        let loaded = builder.load_psks(provider.storage()).await;
++        let builder = cb_try!(loaded);
++        let built = builder.build(provider.rand(), provider.crypto(), signer, |_| true);
++        let builder = cb_try!(built);
++        let bundle = builder.stage_commit(provider).await?;
+ 
+         Ok((group, bundle))
+     }
+@@ -667,24 +669,23 @@ impl ReInitGroupBuilder {
+             .build(provider, signer, credential_with_key)
+             .await?;
+ 
+-        let mut commit_builder = group
+-            .commit_builder()
+-            .reinit(
+-                provider.rand(),
+-                old_group_id,
+-                old_group_epoch,
+-                resumption_psk_secret,
+-            )?
+-            .propose_adds(members);
++        let commit_builder = group.commit_builder();
++        let reinited = commit_builder.reinit(
++            provider.rand(),
++            old_group_id,
++            old_group_epoch,
++            resumption_psk_secret,
++        );
++        let commit_builder = cb_try!(reinited);
++        let mut commit_builder = commit_builder.propose_adds(members);
+         if self.force_self_update {
+             commit_builder = commit_builder.force_self_update(true);
+         }
+-        let bundle = commit_builder
+-            .load_psks(provider.storage())
+-            .await?
+-            .build(provider.rand(), provider.crypto(), signer, |_| true)?
+-            .stage_commit(provider)
+-            .await?;
++        let loaded = commit_builder.load_psks(provider.storage()).await;
++        let commit_builder = cb_try!(loaded);
++        let built = commit_builder.build(provider.rand(), provider.crypto(), signer, |_| true);
++        let commit_builder = cb_try!(built);
++        let bundle = commit_builder.stage_commit(provider).await?;
+ 
+         Ok((group, bundle))
+     }
+diff --git a/openmls/src/group/mls_group/commit_builder.rs b/openmls/src/group/mls_group/commit_builder.rs
+index 4f3e8d63b..8b490815f 100644
+--- a/openmls/src/group/mls_group/commit_builder.rs
++++ b/openmls/src/group/mls_group/commit_builder.rs
+@@ -90,7 +90,6 @@ macro_rules! cb_try {
+         }
+     };
+ }
+-#[cfg(feature = "fork-resolution")]
+ pub(crate) use cb_try;
+ 
+ pub(crate) mod external_commits;
+diff --git a/openmls/src/group/mls_group/creation.rs b/openmls/src/group/mls_group/creation.rs
+index a6ee8187d..2d8fbf27f 100644
+--- a/openmls/src/group/mls_group/creation.rs
++++ b/openmls/src/group/mls_group/creation.rs
+@@ -1,3 +1,4 @@
++use super::commit_builder::cb_try;
+ use errors::NewGroupError;
+ use openmls_traits::{crypto::OpenMlsCrypto, storage::StorageProvider as StorageProviderTrait};
+ 
+@@ -157,18 +158,21 @@ impl MlsGroup {
+             external_commit_builder = external_commit_builder.with_ratchet_tree(ratchet_tree)
+         }
+ 
+-        let (mls_group, commit_message_bundle) = external_commit_builder
+-            .build_group(provider, verifiable_group_info, credential_with_key)?
+-            .leaf_node_parameters(leaf_node_parameters)
+-            .load_psks(provider.storage())
+-            .await
+-            .map_err(|e| {
+-                log::error!("Error loading PSKs for external commit: {e:?}");
+-                LibraryError::custom("Error loading PSKs for external commit")
+-            })?
+-            .build(provider.rand(), provider.crypto(), signer, |_| true)?
+-            .finalize(provider)
+-            .await?;
++        let grouped = external_commit_builder.build_group(
++            provider,
++            verifiable_group_info,
++            credential_with_key,
++        );
++        let builder = cb_try!(grouped);
++        let builder = builder.leaf_node_parameters(leaf_node_parameters);
++        let loaded = builder.load_psks(provider.storage()).await.map_err(|e| {
++            log::error!("Error loading PSKs for external commit: {e:?}");
++            LibraryError::custom("Error loading PSKs for external commit")
++        });
++        let builder = cb_try!(loaded);
++        let built = builder.build(provider.rand(), provider.crypto(), signer, |_| true);
++        let builder = cb_try!(built);
++        let (mls_group, commit_message_bundle) = builder.finalize(provider).await?;
+ 
+         let (commit, _, group_info) = commit_message_bundle.into_contents();
+ 
+diff --git a/openmls/src/group/mls_group/membership.rs b/openmls/src/group/mls_group/membership.rs
+index bb2f0eca9..ef7fcf2d5 100644
+--- a/openmls/src/group/mls_group/membership.rs
++++ b/openmls/src/group/mls_group/membership.rs
+@@ -2,6 +2,8 @@
+ //!
+ //! This module contains membership-related operations and exposes [`RemoveOperation`].
+ 
++#[cfg(any(not(feature = "virtual-clients-draft"), feature = "test-utils", test))]
++use super::commit_builder::cb_try;
+ #[cfg(any(not(feature = "virtual-clients-draft"), feature = "test-utils", test))]
+ use errors::EmptyInputError;
+ use openmls_traits::signatures::Signer;
+@@ -98,15 +100,15 @@ impl MlsGroup {
+             return Err(SwapMembersError::InvalidInput);
+         }
+ 
+-        let bundle = self
++        let builder = self
+             .commit_builder()
+             .propose_removals(members.iter().cloned())
+-            .propose_adds(key_packages.iter().cloned())
+-            .load_psks(provider.storage())
+-            .await?
+-            .build(provider.rand(), provider.crypto(), signer, |_| true)?
+-            .stage_commit(provider)
+-            .await?;
++            .propose_adds(key_packages.iter().cloned());
++        let loaded = builder.load_psks(provider.storage()).await;
++        let builder = cb_try!(loaded);
++        let built = builder.build(provider.rand(), provider.crypto(), signer, |_| true);
++        let builder = cb_try!(built);
++        let bundle = builder.stage_commit(provider).await?;
+ 
+         self.reset_aad();
+ 
+@@ -174,15 +176,15 @@ impl MlsGroup {
+             return Err(AddMembersError::EmptyInput(EmptyInputError::AddMembers));
+         }
+ 
+-        let bundle = self
++        let builder = self
+             .commit_builder()
+             .propose_adds(key_packages.iter().cloned())
+-            .force_self_update(force_self_update)
+-            .load_psks(provider.storage())
+-            .await?
+-            .build(provider.rand(), provider.crypto(), signer, |_| true)?
+-            .stage_commit(provider)
+-            .await?;
++            .force_self_update(force_self_update);
++        let loaded = builder.load_psks(provider.storage()).await;
++        let builder = cb_try!(loaded);
++        let built = builder.build(provider.rand(), provider.crypto(), signer, |_| true);
++        let builder = cb_try!(built);
++        let bundle = builder.stage_commit(provider).await?;
+ 
+         let welcome: MlsMessageOut = bundle
+             .to_welcome_msg()
+@@ -240,14 +242,14 @@ impl MlsGroup {
+             ));
+         }
+ 
+-        let bundle = self
++        let builder = self
+             .commit_builder()
+-            .propose_removals(members.iter().cloned())
+-            .load_psks(provider.storage())
+-            .await?
+-            .build(provider.rand(), provider.crypto(), signer, |_| true)?
+-            .stage_commit(provider)
+-            .await?;
++            .propose_removals(members.iter().cloned());
++        let loaded = builder.load_psks(provider.storage()).await;
++        let builder = cb_try!(loaded);
++        let built = builder.build(provider.rand(), provider.crypto(), signer, |_| true);
++        let builder = cb_try!(built);
++        let bundle = builder.stage_commit(provider).await?;
+ 
+         let welcome = bundle.to_welcome_msg();
+         let (commit, _, group_info) = bundle.into_contents();
+diff --git a/openmls/src/group/mls_group/processing.rs b/openmls/src/group/mls_group/processing.rs
+index f4a8887ae..16f1f95c4 100644
+--- a/openmls/src/group/mls_group/processing.rs
++++ b/openmls/src/group/mls_group/processing.rs
+@@ -2,6 +2,9 @@
+ 
+ use std::mem;
+ 
++#[cfg(any(not(feature = "virtual-clients-draft"), feature = "test-utils", test))]
++use super::commit_builder::cb_try;
++
+ #[cfg(any(not(feature = "virtual-clients-draft"), feature = "test-utils", test))]
+ use errors::CommitToPendingProposalsError;
+ use errors::MergePendingCommitError;
+@@ -492,16 +495,15 @@ impl MlsGroup {
+         self.is_operational()?;
+ 
+         // Build and stage the commit using the commit builder
+-        let (commit, welcome, group_info) = self
++        let builder = self
+             .commit_builder()
+             // This forces committing to the proposals in the proposal store:
+-            .consume_proposal_store(true)
+-            .load_psks(provider.storage())
+-            .await?
+-            .build(provider.rand(), provider.crypto(), signer, |_| true)?
+-            .stage_commit(provider)
+-            .await?
+-            .into_contents();
++            .consume_proposal_store(true);
++        let loaded = builder.load_psks(provider.storage()).await;
++        let builder = cb_try!(loaded);
++        let built = builder.build(provider.rand(), provider.crypto(), signer, |_| true);
++        let builder = cb_try!(built);
++        let (commit, welcome, group_info) = builder.stage_commit(provider).await?.into_contents();
+ 
+         Ok((
+             commit,
+@@ -968,10 +970,10 @@ impl MlsGroup {
+         let message_secrets = match self.message_secrets_for_epoch_mut(ratchet_update.epoch) {
+             Ok(message_secrets) => message_secrets,
+             Err(_) => {
+-                return Err(
+-                    LibraryError::custom("Message secrets of a decrypted message are missing")
+-                        .into(),
+-                );
++                return Err(LibraryError::custom(
++                    "Message secrets of a decrypted message are missing",
++                )
++                .into());
+             }
+         };
+         match message_secrets
+@@ -980,10 +982,10 @@ impl MlsGroup {
+         {
+             Ok(()) => {}
+             Err(_) => {
+-                return Err(
+-                    LibraryError::custom("Message secrets of a decrypted message are missing")
+-                        .into(),
+-                );
++                return Err(LibraryError::custom(
++                    "Message secrets of a decrypted message are missing",
++                )
++                .into());
+             }
+         }
+         provider
+diff --git a/openmls/src/group/mls_group/proposal.rs b/openmls/src/group/mls_group/proposal.rs
+index 49f97411b..e2ba484a1 100644
+--- a/openmls/src/group/mls_group/proposal.rs
++++ b/openmls/src/group/mls_group/proposal.rs
+@@ -1,3 +1,5 @@
++#[cfg(any(not(feature = "virtual-clients-draft"), feature = "test-utils", test))]
++use super::commit_builder::cb_try;
+ use openmls_traits::{signatures::Signer, storage::StorageProvider as _};
+ 
+ #[cfg(any(not(feature = "virtual-clients-draft"), feature = "test-utils", test))]
+@@ -771,14 +773,14 @@ impl MlsGroup {
+         self.is_operational()?;
+ 
+         // Build and stage Commit containing GroupContextExtensions proposal
+-        let bundle = self
+-            .commit_builder()
+-            .propose_group_context_extensions(extensions)?
+-            .load_psks(provider.storage())
+-            .await?
+-            .build(provider.rand(), provider.crypto(), signer, |_| true)?
+-            .stage_commit(provider)
+-            .await?;
++        let builder = self.commit_builder();
++        let proposed = builder.propose_group_context_extensions(extensions);
++        let builder = cb_try!(proposed);
++        let loaded = builder.load_psks(provider.storage()).await;
++        let builder = cb_try!(loaded);
++        let built = builder.build(provider.rand(), provider.crypto(), signer, |_| true);
++        let builder = cb_try!(built);
++        let bundle = builder.stage_commit(provider).await?;
+ 
+         // Extract messages and convert Welcome to MlsMessageOut
+         let (commit, welcome, group_info) = bundle.into_contents();
+diff --git a/openmls/src/group/mls_group/updates.rs b/openmls/src/group/mls_group/updates.rs
+index f47891a3e..bdbfa47fb 100644
+--- a/openmls/src/group/mls_group/updates.rs
++++ b/openmls/src/group/mls_group/updates.rs
+@@ -1,4 +1,6 @@
+ #[cfg(any(not(feature = "virtual-clients-draft"), feature = "test-utils", test))]
++use super::commit_builder::cb_try;
++#[cfg(any(not(feature = "virtual-clients-draft"), feature = "test-utils", test))]
+ use commit_builder::CommitMessageBundle;
+ use errors::ProposeSelfUpdateError;
+ #[cfg(any(not(feature = "virtual-clients-draft"), feature = "test-utils", test))]
+@@ -38,15 +40,15 @@ impl MlsGroup {
+     ) -> Result<CommitMessageBundle, SelfUpdateError<Provider::StorageError>> {
+         self.is_operational()?;
+ 
+-        let bundle = self
++        let builder = self
+             .commit_builder()
+             .leaf_node_parameters(leaf_node_parameters)
+-            .consume_proposal_store(true)
+-            .load_psks(provider.storage())
+-            .await?
+-            .build(provider.rand(), provider.crypto(), signer, |_| true)?
+-            .stage_commit(provider)
+-            .await?;
++            .consume_proposal_store(true);
++        let loaded = builder.load_psks(provider.storage()).await;
++        let builder = cb_try!(loaded);
++        let built = builder.build(provider.rand(), provider.crypto(), signer, |_| true);
++        let builder = cb_try!(built);
++        let bundle = builder.stage_commit(provider).await?;
+ 
+         self.reset_aad();
+ 
+@@ -87,21 +89,21 @@ impl MlsGroup {
+     ) -> Result<CommitMessageBundle, SelfUpdateError<Provider::StorageError>> {
+         self.is_operational()?;
+ 
+-        let bundle = self
++        let builder = self
+             .commit_builder()
+             .leaf_node_parameters(leaf_node_parameters)
+-            .consume_proposal_store(true)
+-            .load_psks(provider.storage())
+-            .await?
+-            .build_with_new_signer(
+-                provider.rand(),
+-                provider.crypto(),
+-                old_signer,
+-                new_signer,
+-                |_| true,
+-            )?
+-            .stage_commit(provider)
+-            .await?;
++            .consume_proposal_store(true);
++        let loaded = builder.load_psks(provider.storage()).await;
++        let builder = cb_try!(loaded);
++        let built = builder.build_with_new_signer(
++            provider.rand(),
++            provider.crypto(),
++            old_signer,
++            new_signer,
++            |_| true,
++        );
++        let builder = cb_try!(built);
++        let bundle = builder.stage_commit(provider).await?;
+ 
+         self.reset_aad();
+ 

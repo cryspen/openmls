@@ -1,0 +1,164 @@
+    Aeneas limitation avoided: "Breaks to outer loops are not supported yet"
+    (PublicGroupDiff::apply_proposals).
+
+    The function has four sequential loops, three of which contain early returns
+    (`return Err(..)`, `?`). Charon nests the later loops inside the exit branches
+    of the earlier ones, and compiles their early returns to breaks to outer loops,
+    which Aeneas doesn't support.
+
+    This moves the three loops with early returns (updates, self removes, adds) to
+    private helpers of `PublicGroupDiff`, called with `?` at the same places and in
+    the same order:
+    - `apply_update_proposals`;
+    - `apply_self_remove_proposals`, which returns whether `own_leaf_index` was
+      removed (`self_removed` is set to `true` if so, as the loop did);
+    - `apply_add_proposals`, which returns the invitation list.
+    Behaviour is unchanged.
+
+
+diff --git a/openmls/src/group/public_group/diff/apply_proposals.rs b/openmls/src/group/public_group/diff/apply_proposals.rs
+index ea3906c60..6d3a3760d 100644
+--- a/openmls/src/group/public_group/diff/apply_proposals.rs
++++ b/openmls/src/group/public_group/diff/apply_proposals.rs
+@@ -81,21 +81,7 @@ impl PublicGroupDiff<'_> {
+             });
+ 
+         // Process updates first
+-        for queued_proposal in proposal_queue.filtered_by_type(ProposalType::Update) {
+-            if let Proposal::Update(update_proposal) = queued_proposal.proposal() {
+-                // Check if this is our own update.
+-                let sender = queued_proposal.sender();
+-                // Only members can send update proposals
+-                // ValSem112
+-                let sender_index = match sender {
+-                    Sender::Member(sender_index) => *sender_index,
+-                    // This should not happen with validated proposals
+-                    _ => return Err(LibraryError::custom("Update proposal from non-member")),
+-                };
+-                let leaf_node = update_proposal.leaf_node().clone();
+-                self.diff.update_leaf(leaf_node, sender_index);
+-            }
+-        }
++        self.apply_update_proposals(proposal_queue)?;
+ 
+         // Process removes
+         let own_leaf_index = own_leaf_index.into();
+@@ -114,19 +100,8 @@ impl PublicGroupDiff<'_> {
+         }
+ 
+         // Process self removes
+-        for queued_proposal in proposal_queue.filtered_by_type(ProposalType::SelfRemove) {
+-            if let Proposal::SelfRemove = queued_proposal.proposal() {
+-                // Check if we got removed from the group
+-                let Sender::Member(removed) = queued_proposal.sender() else {
+-                    // This should not happen with validated proposals
+-                    return Err(LibraryError::custom("SelfRemove proposal from non-member"));
+-                };
+-                if Some(*removed) == own_leaf_index {
+-                    self_removed = true;
+-                }
+-                // Blank the direct path of the removed member
+-                self.diff.blank_leaf(*removed);
+-            }
++        if self.apply_self_remove_proposals(proposal_queue, own_leaf_index)? {
++            self_removed = true;
+         }
+ 
+         // Process adds
+@@ -141,16 +116,7 @@ impl PublicGroupDiff<'_> {
+             });
+ 
+         // Extract KeyPackages from proposals
+-        let mut invitation_list = Vec::new();
+-        for add_proposal in add_proposals {
+-            // XXX: There are too many clones here.
+-            let leaf_node = add_proposal.key_package.leaf_node();
+-            let leaf_index = self
+-                .diff
+-                .add_leaf(leaf_node.clone())
+-                .map_err(|_| LibraryError::custom("Tree full: cannot add more members"))?;
+-            invitation_list.push((leaf_index, *(*add_proposal).clone()))
+-        }
++        let invitation_list = self.apply_add_proposals(add_proposals)?;
+ 
+         self.diff.trim_tree();
+ 
+@@ -199,6 +165,78 @@ impl PublicGroupDiff<'_> {
+         })
+     }
+ 
++    // The loops of `apply_proposals` with early returns are in separate
++    // functions: Charon nests sequential loops containing early returns, and
++    // Aeneas doesn't support breaks to outer loops or returns inside nested
++    // loops.
++
++    /// Apply the update proposals of the queue.
++    fn apply_update_proposals(
++        &mut self,
++        proposal_queue: &ProposalQueue,
++    ) -> Result<(), LibraryError> {
++        for queued_proposal in proposal_queue.filtered_by_type(ProposalType::Update) {
++            if let Proposal::Update(update_proposal) = queued_proposal.proposal() {
++                // Check if this is our own update.
++                let sender = queued_proposal.sender();
++                // Only members can send update proposals
++                // ValSem112
++                let sender_index = match sender {
++                    Sender::Member(sender_index) => *sender_index,
++                    // This should not happen with validated proposals
++                    _ => return Err(LibraryError::custom("Update proposal from non-member")),
++                };
++                let leaf_node = update_proposal.leaf_node().clone();
++                self.diff.update_leaf(leaf_node, sender_index);
++            }
++        }
++        Ok(())
++    }
++
++    /// Apply the self remove proposals of the queue. Returns `true` if one of
++    /// them removes `own_leaf_index`.
++    fn apply_self_remove_proposals(
++        &mut self,
++        proposal_queue: &ProposalQueue,
++        own_leaf_index: Option<LeafNodeIndex>,
++    ) -> Result<bool, LibraryError> {
++        let mut self_removed = false;
++        for queued_proposal in proposal_queue.filtered_by_type(ProposalType::SelfRemove) {
++            if let Proposal::SelfRemove = queued_proposal.proposal() {
++                // Check if we got removed from the group
++                let Sender::Member(removed) = queued_proposal.sender() else {
++                    // This should not happen with validated proposals
++                    return Err(LibraryError::custom("SelfRemove proposal from non-member"));
++                };
++                if Some(*removed) == own_leaf_index {
++                    self_removed = true;
++                }
++                // Blank the direct path of the removed member
++                self.diff.blank_leaf(*removed);
++            }
++        }
++        Ok(self_removed)
++    }
++
++    /// Add the leaves of the add proposals to the tree, and return the
++    /// invitation list.
++    fn apply_add_proposals<'p>(
++        &mut self,
++        add_proposals: impl Iterator<Item = &'p Box<AddProposal>>,
++    ) -> Result<Vec<(LeafNodeIndex, AddProposal)>, LibraryError> {
++        let mut invitation_list = Vec::new();
++        for add_proposal in add_proposals {
++            // XXX: There are too many clones here.
++            let leaf_node = add_proposal.key_package.leaf_node();
++            let leaf_index = self
++                .diff
++                .add_leaf(leaf_node.clone())
++                .map_err(|_| LibraryError::custom("Tree full: cannot add more members"))?;
++            invitation_list.push((leaf_index, *(*add_proposal).clone()))
++        }
++        Ok(invitation_list)
++    }
++
+     #[cfg(feature = "extensions-draft")]
+     pub(crate) fn apply_proposals_with_app_data_updates(
+         &mut self,

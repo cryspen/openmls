@@ -1,0 +1,853 @@
+    Limitations avoided:
+    - aeneas "Unreachable" (SymbolicToPureValues) for a struct with its own
+      region parameter that also holds a `&mut` through a type argument, when
+      it flows through `Result` / `?`.
+    - Lean "expected a product type": `?` on `Result<CommitBuilder<.., &mut
+      MlsGroup>, E>` goes through `FromResidual::from_residual`, which needs
+      a backward function the core model does not have.
+
+    Changes:
+    - `CommitBuilder<T, G: BorrowMut<MlsGroup>>`: no lifetime parameter, no
+      `pd` field, no default for `G` (written explicitly everywhere).
+      Macros take the lifetime only for the `&'a mut MlsGroup` instance.
+    - New macro `cb_try!` (what `?` desugars to) replaces `?` in `branch`,
+      `reinit`, `vc_emulation`, `vc_emulation_internal`, `load_psks`,
+      `create_group_info_with_extensions`, `build_internal`,
+      `ExternalCommitBuilder::build_group` and
+      `VerifiedExternalCommitBuilder::build_group` (not in
+      `ExternalCommitBuilder::verify_group`, whose `Result` holds no
+      `CommitBuilder`), `recover_fork_by_readding`.
+      `.await` is bound to a local before the macro (maybe_async cannot
+      rewrite awaits inside macro arguments).
+
+    Behaviour is unchanged: `PhantomData` is zero-sized, `cb_try!` is the
+    same match and `From` conversion as `?`.
+
+
+diff --git a/openmls/src/group/fork_resolution/readd.rs b/openmls/src/group/fork_resolution/readd.rs
+index 2ea12620d..9a771673f 100644
+--- a/openmls/src/group/fork_resolution/readd.rs
++++ b/openmls/src/group/fork_resolution/readd.rs
+@@ -7,7 +7,7 @@ use crate::binary_tree::LeafNodeIndex;
+ 
+ use crate::{
+     group::{
+-        commit_builder::{CommitBuilder, Initial},
++        commit_builder::{cb_try, CommitBuilder, Initial},
+         Member, MlsGroup,
+     },
+     prelude::KeyPackage,
+@@ -26,7 +26,7 @@ impl MlsGroup {
+     pub fn recover_fork_by_readding(
+         &'_ mut self,
+         own_partition: &[LeafNodeIndex],
+-    ) -> Result<CommitBuilder<'_, ReAddExpectKeyPackages>, ReAddError> {
++    ) -> Result<CommitBuilder<ReAddExpectKeyPackages, &mut MlsGroup>, ReAddError> {
+         // Load member info. This is None if at least one of the indexes is not a valid member
+         let own_partition: Option<Vec<_>> = own_partition
+             .iter()
+@@ -35,7 +35,7 @@ impl MlsGroup {
+             .collect();
+ 
+         // Fail if there is a leaf node index that is not a member
+-        let own_partition = own_partition.ok_or(ReAddError::InvalidLeafNodeIndex)?;
++        let own_partition = cb_try!(own_partition.ok_or(ReAddError::InvalidLeafNodeIndex));
+ 
+         // Compute the complement partition, i.e. the list of members that are not in our partition
+         let complement_partition = complement(&own_partition, self.members()).collect();
+@@ -48,7 +48,7 @@ impl MlsGroup {
+     }
+ }
+ 
+-impl<'a> CommitBuilder<'a, ReAddExpectKeyPackages> {
++impl<'a> CommitBuilder<ReAddExpectKeyPackages, &'a mut MlsGroup> {
+     /// Returns the complement partition, i.e. the list of members that are not in our partition.
+     pub fn complement_partition(&self) -> &[Member] {
+         self.stage().complement_partition.as_slice()
+@@ -59,7 +59,7 @@ impl<'a> CommitBuilder<'a, ReAddExpectKeyPackages> {
+     pub fn provide_key_packages(
+         self,
+         new_key_packages: Vec<KeyPackage>,
+-    ) -> CommitBuilder<'a, Initial> {
++    ) -> CommitBuilder<Initial, &'a mut MlsGroup> {
+         let (stage, builder) = self.replace_stage(Initial::default());
+ 
+         builder
+diff --git a/openmls/src/group/fork_resolution/reboot.rs b/openmls/src/group/fork_resolution/reboot.rs
+index c8cd57d96..aba11dbf1 100644
+--- a/openmls/src/group/fork_resolution/reboot.rs
++++ b/openmls/src/group/fork_resolution/reboot.rs
+@@ -78,7 +78,7 @@ impl<'a> RebootBuilder<'a> {
+         self,
+         extensions: Extensions<GroupContext>,
+         new_members: Vec<KeyPackage>,
+-        refine_commit_builder: impl FnMut(CommitBuilder<Initial>) -> CommitBuilder<Initial>,
++        refine_commit_builder: impl FnMut(CommitBuilder<Initial, &mut MlsGroup>) -> CommitBuilder<Initial, &mut MlsGroup>,
+         provider: &Provider,
+         signer: &impl Signer,
+         credential_with_key: CredentialWithKey,
+diff --git a/openmls/src/group/mls_group/commit_builder.rs b/openmls/src/group/mls_group/commit_builder.rs
+index f8bec276e..4f3e8d63b 100644
+--- a/openmls/src/group/mls_group/commit_builder.rs
++++ b/openmls/src/group/mls_group/commit_builder.rs
+@@ -1,7 +1,7 @@
+ //! This module contains the commit builder types, which can be used to build regular (i.e.
+ //! non-external) commits. See the documentation of [`CommitBuilder`] for more information.
+ 
+-use std::{borrow::BorrowMut, marker::PhantomData};
++use std::borrow::BorrowMut;
+ 
+ use openmls_traits::{
+     crypto::OpenMlsCrypto, random::OpenMlsRand, signatures::Signer, storage::StorageProvider as _,
+@@ -78,6 +78,21 @@ struct VcLoaded {
+     resolved_dictionary: AppDataDictionary,
+ }
+ 
++/// `?` for functions returning a [`CommitBuilder`] (inside a `Result`). Expands to the
++/// `match` that `?` desugars to, with the same error conversion, but without going
++/// through `FromResidual::from_residual` on a `Result<CommitBuilder<..>, _>` (which the
++/// extraction cannot handle when the builder holds a `&mut`).
++macro_rules! cb_try {
++    ($e:expr) => {
++        match $e {
++            Ok(v) => v,
++            Err(e) => return Err(From::from(e)),
++        }
++    };
++}
++#[cfg(feature = "fork-resolution")]
++pub(crate) use cb_try;
++
+ pub(crate) mod external_commits;
+ 
+ pub use external_commits::{
+@@ -223,7 +238,7 @@ pub struct Complete {
+ ///
+ /// [book]: https://book.openmls.tech/user_manual/add_members.html
+ #[derive(Debug)]
+-pub struct CommitBuilder<'a, T, G: BorrowMut<MlsGroup> = &'a mut MlsGroup> {
++pub struct CommitBuilder<T, G: BorrowMut<MlsGroup>> {
+     /// A mutable reference to the MlsGroup. This means that we hold an exclusive lock on the group
+     /// for the lifetime of this builder.
+     group: G,
+@@ -241,8 +256,6 @@ pub struct CommitBuilder<'a, T, G: BorrowMut<MlsGroup> = &'a mut MlsGroup> {
+     /// in the group's Safe AAD before it assembles the commit.
+     #[cfg(feature = "virtual-clients-draft")]
+     vc_new_derivation_epoch: bool,
+-
+-    pd: PhantomData<&'a ()>,
+ }
+ 
+ /// Shared access to the group held by a [`CommitBuilder`]. Works for both `MlsGroup` and
+@@ -258,30 +271,30 @@ fn group_mut(group: &mut MlsGroup) -> &mut MlsGroup {
+ }
+ 
+ macro_rules! impl_commit_builder_any_stage {
+-    ($lt:lifetime, $G:ty) => {
+-        impl<$lt, T> CommitBuilder<$lt, T, $G> {
++    ($G:ty $(; $lt:lifetime)?) => {
++        impl<$($lt,)? T> CommitBuilder<T, $G> {
+             pub(crate) fn replace_stage<NextStage>(
+                 self,
+                 next_stage: NextStage,
+-            ) -> (T, CommitBuilder<$lt, NextStage, $G>) {
++            ) -> (T, CommitBuilder<NextStage, $G>) {
+                 self.map_stage(|prev_stage| (prev_stage, next_stage))
+             }
+ 
+             pub(crate) fn into_stage<NextStage>(
+                 self,
+                 next_stage: NextStage,
+-            ) -> CommitBuilder<$lt, NextStage, $G> {
++            ) -> CommitBuilder<NextStage, $G> {
+                 self.replace_stage(next_stage).1
+             }
+ 
+-            fn take_stage(self) -> (T, CommitBuilder<$lt, (), $G>) {
++            fn take_stage(self) -> (T, CommitBuilder<(), $G>) {
+                 self.replace_stage(())
+             }
+ 
+             fn map_stage<NextStage, Aux, F: FnOnce(T) -> (Aux, NextStage)>(
+                 self,
+                 f: F,
+-            ) -> (Aux, CommitBuilder<$lt, NextStage, $G>) {
++            ) -> (Aux, CommitBuilder<NextStage, $G>) {
+                 let Self {
+                     group,
+                     stage,
+@@ -289,7 +302,6 @@ macro_rules! impl_commit_builder_any_stage {
+                     vc_loaded,
+                     #[cfg(feature = "virtual-clients-draft")]
+                     vc_new_derivation_epoch,
+-                    pd: PhantomData,
+                 } = self;
+ 
+                 let (aux, stage) = f(stage);
+@@ -303,7 +315,6 @@ macro_rules! impl_commit_builder_any_stage {
+                         vc_loaded,
+                         #[cfg(feature = "virtual-clients-draft")]
+                         vc_new_derivation_epoch,
+-                        pd: PhantomData,
+                     },
+                 )
+             }
+@@ -323,18 +334,18 @@ macro_rules! impl_commit_builder_any_stage {
+     };
+ }
+ 
+-impl_commit_builder_any_stage!('a, &'a mut MlsGroup);
+-impl_commit_builder_any_stage!('a, MlsGroup);
++impl_commit_builder_any_stage!(&'a mut MlsGroup; 'a);
++impl_commit_builder_any_stage!(MlsGroup);
+ 
+ impl MlsGroup {
+     /// Returns a builder for commits.
+-    pub fn commit_builder(&mut self) -> CommitBuilder<'_, Initial> {
+-        CommitBuilder::<'_, Initial, &mut MlsGroup>::new(self)
++    pub fn commit_builder(&mut self) -> CommitBuilder<Initial, &mut MlsGroup> {
++        CommitBuilder::<Initial, &mut MlsGroup>::new(self)
+     }
+ }
+ 
+ // Impls that only apply to non-external commits.
+-impl<'a> CommitBuilder<'a, Initial, &mut MlsGroup> {
++impl CommitBuilder<Initial, &mut MlsGroup> {
+     /// Sets whether or not the proposals in the proposal store of the group should be included in
+     /// the commit. Defaults to `true`.
+     pub fn consume_proposal_store(mut self, consume_proposal_store: bool) -> Self {
+@@ -448,7 +459,7 @@ impl<'a> CommitBuilder<'a, Initial, &mut MlsGroup> {
+         branch_info: &BranchInfo,
+     ) -> Result<Self, CreateCommitError> {
+         // Sample a fresh random nonce of length KDF.Nh, as required by the RFC.
+-        let psk_id = PreSharedKeyId::new(
++        let psk_id = cb_try!(PreSharedKeyId::new(
+             branch_info.ciphersuite(),
+             rand,
+             Psk::Resumption(ResumptionPsk::new(
+@@ -457,7 +468,7 @@ impl<'a> CommitBuilder<'a, Initial, &mut MlsGroup> {
+                 branch_info.epoch(),
+             )),
+         )
+-        .map_err(LibraryError::unexpected_crypto_error)?;
++        .map_err(LibraryError::unexpected_crypto_error));
+         self = self.propose_psks_unchecked([psk_id.clone()]);
+         self.stage.foreign_resumption_psk =
+             Some((psk_id, branch_info.resumption_psk_secret().clone()));
+@@ -484,7 +495,7 @@ impl<'a> CommitBuilder<'a, Initial, &mut MlsGroup> {
+         // Sample a fresh random nonce of length KDF.Nh. Unlike branching, the
+         // successor group may use a different ciphersuite than the old group, so
+         // the nonce length is that of the successor group's ciphersuite.
+-        let psk_id = PreSharedKeyId::new(
++        let psk_id = cb_try!(PreSharedKeyId::new(
+             self.group.ciphersuite(),
+             rand,
+             Psk::Resumption(ResumptionPsk::new(
+@@ -493,7 +504,7 @@ impl<'a> CommitBuilder<'a, Initial, &mut MlsGroup> {
+                 old_group_epoch,
+             )),
+         )
+-        .map_err(LibraryError::unexpected_crypto_error)?;
++        .map_err(LibraryError::unexpected_crypto_error));
+         self = self.propose_psks_unchecked([psk_id.clone()]);
+         self.stage.foreign_resumption_psk = Some((psk_id, resumption_psk_secret));
+         Ok(self)
+@@ -515,10 +526,10 @@ impl<'a> CommitBuilder<'a, Initial, &mut MlsGroup> {
+ 
+ // Impls that apply to regular and external commits.
+ macro_rules! impl_commit_builder_initial {
+-    ($lt:lifetime, $G:ty) => {
+-        impl<$lt> CommitBuilder<$lt, Initial, $G> {
++    ($G:ty $(; $lt:lifetime)?) => {
++        impl<$($lt)?> CommitBuilder<Initial, $G> {
+             /// returns a new [`CommitBuilder`] for the given [`MlsGroup`].
+-            pub fn new(group: $G) -> CommitBuilder<$lt, Initial, $G> {
++            pub fn new(group: $G) -> CommitBuilder<Initial, $G> {
+                 let stage = Initial {
+                     ..Default::default()
+                 };
+@@ -529,7 +540,6 @@ macro_rules! impl_commit_builder_initial {
+                     vc_loaded: None,
+                     #[cfg(feature = "virtual-clients-draft")]
+                     vc_new_derivation_epoch: false,
+-                    pd: PhantomData,
+                 }
+             }
+ 
+@@ -628,7 +638,8 @@ macro_rules! impl_commit_builder_initial {
+                 storage: &Storage,
+                 emulation_group_id: &GroupId,
+             ) -> Result<Self, CreateCommitError> {
+-                let epoch_id = require_newest_vc_derivation_epoch(storage, emulation_group_id).await?;
++                let epoch_id = require_newest_vc_derivation_epoch(storage, emulation_group_id).await;
++                let epoch_id = cb_try!(epoch_id);
+                 self.vc_emulation_internal(crypto, storage, epoch_id).await
+             }
+ 
+@@ -659,22 +670,20 @@ macro_rules! impl_commit_builder_initial {
+                 storage: &Storage,
+                 epoch_id: EpochId,
+             ) -> Result<Self, CreateCommitError> {
+-                let state: VcDerivationEpochState = storage
+-                    .vc_derivation_epoch_state(&epoch_id)
+-                    .await
++                let state = storage.vc_derivation_epoch_state(&epoch_id).await;
++                let state: VcDerivationEpochState = cb_try!(cb_try!(state
+                     .map_err(|e| {
+                         log::error!("vc: load derivation epoch state in vc_emulation failed: {e:?}");
+                         CreateCommitError::VirtualClientsError(VirtualClientsError::StorageError)
+-                    })?
+-                    .ok_or(VirtualClientsError::MissingDerivationEpochState)?;
+-                let mut operation_tree: OperationSecretTree = storage
+-                    .vc_operation_tree(&epoch_id)
+-                    .await
++                    }))
++                    .ok_or(VirtualClientsError::MissingDerivationEpochState));
++                let operation_tree = storage.vc_operation_tree(&epoch_id).await;
++                let mut operation_tree: OperationSecretTree = cb_try!(cb_try!(operation_tree
+                     .map_err(|e| {
+                         log::error!("vc: load operation tree in vc_emulation failed: {e:?}");
+                         CreateCommitError::VirtualClientsError(VirtualClientsError::StorageError)
+-                    })?
+-                    .ok_or(VirtualClientsError::MissingOperationTree)?;
++                    }))
++                    .ok_or(VirtualClientsError::MissingOperationTree));
+                 let (emulation_leaf_index, epoch_encryption_key, emulation_ciphersuite) =
+                     state.into_parts();
+ 
+@@ -686,34 +695,35 @@ macro_rules! impl_commit_builder_initial {
+                 // across commits.
+                 let own_leaf_index = group_ref(&self.group).own_leaf_index();
+                 let is_external_commit = self.stage.external_commit_info.is_some();
+-                let resolved_dictionary = check_vc_leaf_configuration(
++                let resolved_dictionary = cb_try!(check_vc_leaf_configuration(
+                     &self.stage.leaf_node_parameters,
+                     group_ref(&self.group),
+                     own_leaf_index,
+                     is_external_commit,
+-                )?;
++                ));
+ 
+                 // Update-path leaf-node derivations are the only operation type
+                 // wired up so far. KeyPackage / Application will get their own
+                 // allocation entry points when emitted. The operation context for
+                 // LeafNode operations is the higher-level group's id.
+-                let (generation, operation_secret) = operation_tree.next_operation_secret(
++                let (generation, operation_secret) = cb_try!(operation_tree.next_operation_secret(
+                     crypto,
+                     emulation_ciphersuite,
+                     &epoch_id,
+                     emulation_leaf_index,
+                     VirtualClientOperationType::LeafNode,
+                     group_ref(&self.group).group_id().as_slice(),
+-                )?;
++                ));
+                 // Persist the advanced tree right away, so the allocation can never
+                 // be observed on the wire before it is persisted.
+-                storage
++                let persisted = storage
+                     .write_vc_operation_tree(&epoch_id, &operation_tree)
+-                    .await
++                    .await;
++                cb_try!(persisted
+                     .map_err(|e| {
+                         log::error!("vc: persist advanced operation tree failed: {e:?}");
+                         CreateCommitError::VirtualClientsError(VirtualClientsError::StorageError)
+-                    })?;
++                    }));
+ 
+                 self.vc_loaded = Some(VcLoaded {
+                     epoch_id,
+@@ -760,8 +770,8 @@ macro_rules! impl_commit_builder_initial {
+             #[openmls_traits::maybe_async]
+             pub async fn load_psks<Storage: StorageProvider>(
+                 self,
+-                storage: &$lt Storage,
+-            ) -> Result<CommitBuilder<$lt, LoadedPsks, $G>, CreateCommitError> {
++                storage: &Storage,
++            ) -> Result<CommitBuilder<LoadedPsks, $G>, CreateCommitError> {
+                 let psk_ids: Vec<_> = self
+                     .stage
+                     .own_proposals
+@@ -789,7 +799,8 @@ macro_rules! impl_commit_builder_initial {
+                         .map(|(psk_id, secret)| (psk_id, secret.clone())),
+                     &psk_ids,
+                 )
+-                .await?
++                .await;
++                let psks = cb_try!(psks)
+                 .into_iter()
+                 .map(|(psk_id_ref, key)| (psk_id_ref.clone(), key))
+                 .collect();
+@@ -830,12 +841,12 @@ macro_rules! impl_commit_builder_initial {
+     };
+ }
+ 
+-impl_commit_builder_initial!('a, &'a mut MlsGroup);
+-impl_commit_builder_initial!('a, MlsGroup);
++impl_commit_builder_initial!(&'a mut MlsGroup; 'a);
++impl_commit_builder_initial!(MlsGroup);
+ 
+ macro_rules! impl_commit_builder_loaded_psks {
+-    ($lt:lifetime, $G:ty) => {
+-        impl<$lt> CommitBuilder<$lt, LoadedPsks, $G> {
++    ($G:ty $(; $lt:lifetime)?) => {
++        impl<$($lt)?> CommitBuilder<LoadedPsks, $G> {
+             /// Sets whether or not a [`GroupInfo`] should be created when the commit is staged. Defaults to
+             /// the value of the [`MlsGroup`]s [`MlsGroupJoinConfig`].
+             pub fn create_group_info(mut self, create_group_info: bool) -> Self {
+@@ -862,7 +873,7 @@ macro_rules! impl_commit_builder_loaded_psks {
+                 extensions: impl IntoIterator<Item = Extension>,
+             ) -> Result<Self, InvalidExtensionError> {
+                 self.stage.group_info_config.create_group_info = true;
+-                self.stage.group_info_config.other_extensions = extensions
++                self.stage.group_info_config.other_extensions = cb_try!(extensions
+                     .into_iter()
+                     .map(|extension| {
+                         if extension.as_ratchet_tree_extension().is_ok()
+@@ -873,7 +884,7 @@ macro_rules! impl_commit_builder_loaded_psks {
+                             Ok(extension)
+                         }
+                     })
+-                    .collect::<Result<Vec<_>, _>>()?;
++                    .collect::<Result<Vec<_>, _>>());
+ 
+                 Ok(self)
+             }
+@@ -891,7 +902,7 @@ macro_rules! impl_commit_builder_loaded_psks {
+                 crypto: &impl OpenMlsCrypto,
+                 signer: &S,
+                 f: impl FnMut(&QueuedProposal) -> bool,
+-            ) -> Result<CommitBuilder<$lt, Complete, $G>, CreateCommitError> {
++            ) -> Result<CommitBuilder<Complete, $G>, CreateCommitError> {
+                 self.build_internal(rand, crypto, signer, None::<NewSignerBundle<'_, S>>, f)
+             }
+ 
+@@ -921,7 +932,7 @@ macro_rules! impl_commit_builder_loaded_psks {
+                 old_signer: &impl Signer,
+                 new_signer: NewSignerBundle<'_, S>,
+                 f: impl FnMut(&QueuedProposal) -> bool,
+-            ) -> Result<CommitBuilder<$lt, Complete, $G>, CreateCommitError> {
++            ) -> Result<CommitBuilder<Complete, $G>, CreateCommitError> {
+                 // On an external commit, the signer passed to the external commit
+                 // builder signs the Commit, the UpdatePath leaf and the GroupInfo, so
+                 // a new signer cannot be used.
+@@ -938,7 +949,7 @@ macro_rules! impl_commit_builder_loaded_psks {
+                 old_signer: &impl Signer,
+                 new_signer: Option<NewSignerBundle<'_, S>>,
+                 f: impl FnMut(&QueuedProposal) -> bool,
+-            ) -> Result<CommitBuilder<$lt, Complete, $G>, CreateCommitError> {
++            ) -> Result<CommitBuilder<Complete, $G>, CreateCommitError> {
+                 #[cfg_attr(not(feature = "virtual-clients-draft"), allow(unused_mut))]
+                 let (mut cur_stage, mut builder) = self.take_stage();
+ 
+@@ -956,7 +967,7 @@ macro_rules! impl_commit_builder_loaded_psks {
+                 // `authenticated_data` further down.
+                 #[cfg(feature = "virtual-clients-draft")]
+                 if builder.vc_new_derivation_epoch {
+-                    stage_vc_new_derivation_epoch(group_mut(&mut builder.group))?;
++                    cb_try!(stage_vc_new_derivation_epoch(group_mut(&mut builder.group)));
+                 }
+ 
+                 let group = group_ref(&builder.group);
+@@ -965,7 +976,7 @@ macro_rules! impl_commit_builder_loaded_psks {
+                 // derivation epoch, so an application that staged the marker itself gets
+                 // the same result as one that called `derivation_epoch`.
+                 #[cfg(feature = "virtual-clients-draft")]
+-                let marks_new_vc_derivation_epoch = staged_vc_commit_data(group)?
++                let marks_new_vc_derivation_epoch = cb_try!(staged_vc_commit_data(group))
+                     .is_some_and(|commit_data| commit_data.creates_derivation_epoch());
+                 let ciphersuite = group.ciphersuite();
+                 let own_leaf_index = group.own_leaf_index();
+@@ -1020,13 +1031,13 @@ macro_rules! impl_commit_builder_loaded_psks {
+ 
+                 // put the pending and uniform proposals into a uniform shape,
+                 // i.e. produce queued proposals from the own proposals
+-                let own_proposals: Vec<_> = cur_stage
++                let own_proposals: Vec<_> = cb_try!(cur_stage
+                     .own_proposals
+                     .into_iter()
+                     .map(|proposal| {
+                         QueuedProposal::from_proposal_and_sender(ciphersuite, crypto, proposal, &sender)
+                     })
+-                    .collect::<Result<_, _>>()?;
++                    .collect::<Result<_, _>>());
+ 
+                 // prepare an iterator for the proposals in the group's proposal store, but only if the
+                 // flag is set.
+@@ -1041,7 +1052,7 @@ macro_rules! impl_commit_builder_loaded_psks {
+                 let proposal_queue = group_proposal_store_queue.chain(own_proposals).filter(f);
+ 
+                 let (proposal_queue, contains_own_updates) =
+-                    ProposalQueue::filter_proposals(proposal_queue, group.own_leaf_index).map_err(|e| {
++                    cb_try!(ProposalQueue::filter_proposals(proposal_queue, group.own_leaf_index).map_err(|e| {
+                         match e {
+                             ProposalQueueError::LibraryError(e) => e.into(),
+                             ProposalQueueError::ProposalNotFound => CreateCommitError::MissingProposal,
+@@ -1050,11 +1061,11 @@ macro_rules! impl_commit_builder_loaded_psks {
+                                 CreateCommitError::WrongProposalSenderType
+                             }
+                         }
+-                    })?;
++                    }));
+ 
+                 // Validate the proposals by doing the following checks:
+ 
+-                validate_commit_proposals(
++                cb_try!(validate_commit_proposals(
+                     &group.public_group,
+                     &proposal_queue,
+                     &sender,
+@@ -1062,7 +1073,7 @@ macro_rules! impl_commit_builder_loaded_psks {
+                     lifetime_policy,
+                     own_leaf_index,
+                     is_external_commit,
+-                )?;
++                ));
+ 
+                 let proposal_reference_list = proposal_queue.commit_list();
+ 
+@@ -1071,13 +1082,13 @@ macro_rules! impl_commit_builder_loaded_psks {
+ 
+                 // Apply proposals to tree
+                 #[cfg(feature = "extensions-draft")]
+-                let apply_proposals_values = diff.apply_proposals_with_app_data_updates(
++                let apply_proposals_values = cb_try!(diff.apply_proposals_with_app_data_updates(
+                     &proposal_queue,
+                     own_leaf_index,
+                     cur_stage.app_data_dictionary_updates,
+-                )?;
++                ));
+                 #[cfg(not(feature = "extensions-draft"))]
+-                let apply_proposals_values = diff.apply_proposals(&proposal_queue, own_leaf_index)?;
++                let apply_proposals_values = cb_try!(diff.apply_proposals(&proposal_queue, own_leaf_index));
+                 if apply_proposals_values.self_removed && !is_external_commit {
+                     return Err(CreateCommitError::CannotRemoveSelf);
+                 }
+@@ -1104,7 +1115,7 @@ macro_rules! impl_commit_builder_loaded_psks {
+                     // Regular commits carry no external init secret.
+                     let external_init_secret =
+                         is_external_commit.then(|| group.group_epoch_secrets().init_secret());
+-                    Some(apply_vc_emulation(
++                    Some(cb_try!(apply_vc_emulation(
+                         loaded,
+                         &mut cur_stage.leaf_node_parameters,
+                         loaded.resolved_dictionary.clone(),
+@@ -1112,7 +1123,7 @@ macro_rules! impl_commit_builder_loaded_psks {
+                         ciphersuite,
+                         group.group_id(),
+                         external_init_secret,
+-                    )?)
++                    )))
+                 } else {
+                     None
+                 };
+@@ -1126,7 +1137,7 @@ macro_rules! impl_commit_builder_loaded_psks {
+                     || cur_stage.force_self_update
+                     || !cur_stage.leaf_node_parameters.is_empty()
+                     || new_signer.is_some();
+-                let path_computation_result = compute_commit_path(
++                let path_computation_result = cb_try!(compute_commit_path(
+                     &mut diff,
+                     &group.public_group,
+                     rand,
+@@ -1139,7 +1150,7 @@ macro_rules! impl_commit_builder_loaded_psks {
+                     old_signer,
+                     new_signer,
+                     own_update_override,
+-                )?;
++                ));
+ 
+                 let update_path_leaf_node = path_computation_result
+                     .encrypted_path
+@@ -1167,8 +1178,8 @@ macro_rules! impl_commit_builder_loaded_psks {
+                     // virtual-clients marker.
+                     #[cfg(feature = "extensions-draft")]
+                     if group.context().safe_aad_required() {
+-                        crate::framing::safe_aad::assemble_authenticated_data(&group.safe_aad, &aad)
+-                            .map_err(|_| LibraryError::custom("SafeAad serialization failed"))?
++                        cb_try!(crate::framing::safe_aad::assemble_authenticated_data(&group.safe_aad, &aad)
++                            .map_err(|_| LibraryError::custom("SafeAad serialization failed")))
+                     } else {
+                         aad
+                     }
+@@ -1176,59 +1187,59 @@ macro_rules! impl_commit_builder_loaded_psks {
+                     #[cfg(not(feature = "extensions-draft"))]
+                     aad
+                 } else {
+-                    group.outgoing_authenticated_data()?
++                    cb_try!(group.outgoing_authenticated_data())
+                 };
+ 
+                 let framing_parameters = FramingParameters::new(&outgoing_aad, wire_format);
+ 
+                 // Build AuthenticatedContent
+-                let mut authenticated_content = AuthenticatedContent::commit(
++                let mut authenticated_content = cb_try!(AuthenticatedContent::commit(
+                     framing_parameters,
+                     sender,
+                     commit,
+                     group.public_group.group_context(),
+                     old_signer,
+-                )?;
++                ));
+ 
+                 // Update the confirmed transcript hash using the commit we just created.
+-                diff.update_confirmed_transcript_hash(crypto, &authenticated_content)?;
++                cb_try!(diff.update_confirmed_transcript_hash(crypto, &authenticated_content));
+ 
+                 let (
+                     joiner_secret,
+                     welcome_secret,
+                     epoch_secrets_result,
+                     serialized_provisional_group_context,
+-                ) = commit_key_schedule(
++                ) = cb_try!(commit_key_schedule(
+                     crypto,
+                     ciphersuite,
+                     &diff,
+                     path_computation_result.commit_secret,
+                     group.group_epoch_secrets().init_secret(),
+                     psks,
+-                )?;
++                ));
+                 let EpochSecretsResult {
+                     epoch_secrets: provisional_epoch_secrets,
+                     #[cfg(feature = "extensions-draft")]
+                     application_exporter,
+                 } = epoch_secrets_result;
+                 // Calculate the confirmation tag
+-                let confirmation_tag = provisional_epoch_secrets
++                let confirmation_tag = cb_try!(provisional_epoch_secrets
+                     .confirmation_key()
+                     .tag(
+                         crypto,
+                         ciphersuite,
+                         diff.group_context().confirmed_transcript_hash(),
+                     )
+-                    .map_err(LibraryError::unexpected_crypto_error)?;
++                    .map_err(LibraryError::unexpected_crypto_error));
+ 
+                 // Set the confirmation tag
+                 authenticated_content.set_confirmation_tag(confirmation_tag.clone());
+ 
+-                diff.update_interim_transcript_hash(ciphersuite, crypto, confirmation_tag.clone())?;
++                cb_try!(diff.update_interim_transcript_hash(ciphersuite, crypto, confirmation_tag.clone()));
+ 
+                 // Build the Welcome (if there are invitations) and the exported
+                 // GroupInfo (if requested).
+-                let (welcome_option, group_info) = build_welcome_and_group_info(
++                let (welcome_option, group_info) = cb_try!(build_welcome_and_group_info(
+                     crypto,
+                     ciphersuite,
+                     &diff,
+@@ -1245,7 +1256,7 @@ macro_rules! impl_commit_builder_loaded_psks {
+                     apply_proposals_values.invitation_list,
+                     path_computation_result.plain_path.as_deref(),
+                     &apply_proposals_values.presharedkeys,
+-                )?;
++                ));
+ 
+                 let (provisional_group_epoch_secrets, provisional_message_secrets) =
+                     provisional_epoch_secrets.split_secrets(
+@@ -1259,7 +1270,7 @@ macro_rules! impl_commit_builder_loaded_psks {
+                 let staged_commit_state = MemberStagedCommitState::new(
+                     provisional_group_epoch_secrets,
+                     provisional_message_secrets,
+-                    diff.into_staged_diff(crypto, ciphersuite)?,
++                    cb_try!(diff.into_staged_diff(crypto, ciphersuite)),
+                     path_computation_result.new_keypairs,
+                     // The committer is not allowed to include their own update
+                     // proposal, so there is no extra keypair to store here.
+@@ -1343,11 +1354,11 @@ macro_rules! impl_commit_builder_loaded_psks {
+     };
+ }
+ 
+-impl_commit_builder_loaded_psks!('a, &'a mut MlsGroup);
+-impl_commit_builder_loaded_psks!('a, MlsGroup);
++impl_commit_builder_loaded_psks!(&'a mut MlsGroup; 'a);
++impl_commit_builder_loaded_psks!(MlsGroup);
+ 
+ // Impls that apply only to regular commits.
+-impl CommitBuilder<'_, Complete, &mut MlsGroup> {
++impl CommitBuilder<Complete, &mut MlsGroup> {
+     #[cfg(test)]
+     pub(crate) fn commit_result(self) -> CreateCommitResult {
+         self.stage.result
+diff --git a/openmls/src/group/mls_group/commit_builder/external_commits.rs b/openmls/src/group/mls_group/commit_builder/external_commits.rs
+index d924e8093..93e946644 100644
+--- a/openmls/src/group/mls_group/commit_builder/external_commits.rs
++++ b/openmls/src/group/mls_group/commit_builder/external_commits.rs
+@@ -180,10 +180,10 @@ impl ExternalCommitBuilder {
+         verifiable_group_info: VerifiableGroupInfo,
+         credential_with_key: CredentialWithKey,
+     ) -> Result<
+-        CommitBuilder<'_, Initial, MlsGroup>,
++        CommitBuilder<Initial, MlsGroup>,
+         ExternalCommitBuilderError<Provider::StorageError>,
+     > {
+-        self.verify_group(provider, verifiable_group_info)?
++        cb_try!(self.verify_group(provider, verifiable_group_info))
+             .build_group(provider, credential_with_key)
+     }
+ 
+@@ -280,7 +280,7 @@ impl VerifiedExternalCommitBuilder {
+         provider: &Provider,
+         credential_with_key: CredentialWithKey,
+     ) -> Result<
+-        CommitBuilder<'_, Initial, MlsGroup>,
++        CommitBuilder<Initial, MlsGroup>,
+         ExternalCommitBuilderError<Provider::StorageError>,
+     > {
+         let VerifiedExternalCommitBuilder {
+@@ -296,32 +296,32 @@ impl VerifiedExternalCommitBuilder {
+         let group_context = public_group.group_context();
+ 
+         // Obtain external_pub from GroupInfo extensions.
+-        let external_pub = group_info
++        let external_pub = cb_try!(group_info
+             .extensions()
+             .external_pub()
+-            .ok_or(ExternalCommitBuilderError::MissingExternalPub)?
++            .ok_or(ExternalCommitBuilderError::MissingExternalPub))
+             .external_pub();
+ 
+-        let (init_secret, kem_output) = InitSecret::from_group_context(
++        let (init_secret, kem_output) = cb_try!(InitSecret::from_group_context(
+             provider.crypto(),
+             group_context,
+             external_pub.as_slice(),
+         )
+         .map_err(|_| {
+             ExternalCommitBuilderError::UnsupportedCiphersuite(group_context.ciphersuite())
+-        })?;
++        }));
+ 
+         // The `EpochSecrets` we create here are essentially zero, with the
+         // exception of the `InitSecret`, which is all we need here for the
+         // external commit.
+         let ciphersuite = group_context.ciphersuite();
+         let epoch_secrets =
+-            EpochSecrets::with_init_secret(provider.crypto(), ciphersuite, init_secret)
+-                .map_err(LibraryError::unexpected_crypto_error)?;
++            cb_try!(EpochSecrets::with_init_secret(provider.crypto(), ciphersuite, init_secret)
++                .map_err(LibraryError::unexpected_crypto_error));
+         let (group_epoch_secrets, message_secrets) = epoch_secrets.split_secrets(
+-            group_context
++            cb_try!(group_context
+                 .tls_serialize_detached()
+-                .map_err(LibraryError::missing_bound_check)?,
++                .map_err(LibraryError::missing_bound_check)),
+             public_group.tree_size(),
+             // We use a fake own index of 0 here, as we're not going to use the
+             // tree for encryption until after the first commit. This issue is
+@@ -337,35 +337,35 @@ impl VerifiedExternalCommitBuilder {
+             Proposal::external_init(ExternalInitProposal::from(kem_output));
+ 
+         // Authenticate the proposals as best as we can
+-        let serialized_context = group_context
++        let serialized_context = cb_try!(group_context
+             .tls_serialize_detached()
+-            .map_err(LibraryError::missing_bound_check)?;
++            .map_err(LibraryError::missing_bound_check));
+         let mut queued_proposals = Vec::new();
+         for message in proposals {
+             if message.content_type() != ContentType::Proposal {
+                 continue; // We only want proposals.
+             }
+-            let decrypted_message = DecryptedMessage::from_inbound_public_message(
++            let decrypted_message = cb_try!(DecryptedMessage::from_inbound_public_message(
+                 message,
+                 None,
+                 serialized_context.clone(),
+                 provider.crypto(),
+                 ciphersuite,
+-            )?;
+-            let unverified_message = public_group.parse_message(decrypted_message, None)?;
+-            let verified = unverified_message.verify(
++            ));
++            let unverified_message = cb_try!(public_group.parse_message(decrypted_message, None));
++            let verified = cb_try!(unverified_message.verify(
+                 ciphersuite,
+                 provider.crypto(),
+                 ProtocolVersion::default(),
+                 // The policy of the builder applies to the ratchet tree only.
+                 LeafNodeLifetimePolicy::Verify,
+-            )?;
+-            let queued_proposal = QueuedProposal::from_authenticated_content(
++            ));
++            let queued_proposal = cb_try!(QueuedProposal::from_authenticated_content(
+                 ciphersuite,
+                 provider.crypto(),
+                 verified.content,
+                 ProposalOrRefType::Reference,
+-            )?;
++            ));
+             // We ignore any proposal that is not a SelfRemove.
+             if queued_proposal.proposal().is_type(ProposalType::SelfRemove) {
+                 queued_proposals.push(queued_proposal);
+@@ -385,7 +385,7 @@ impl VerifiedExternalCommitBuilder {
+             ))
+         });
+ 
+-        let inline_proposals = inline_proposals
++        let inline_proposals = cb_try!(inline_proposals
+             .chain(remove_proposal)
+             // hax/aeneas: `move` (the captured `ciphersuite` and `provider`
+             // are `Copy`), so that the closure doesn't capture a reference to
+@@ -398,11 +398,11 @@ impl VerifiedExternalCommitBuilder {
+                     &Sender::NewMemberCommit,
+                 )
+             })
+-            .collect::<Result<Vec<_>, _>>()?;
++            .collect::<Result<Vec<_>, _>>());
+ 
+         queued_proposals.extend(inline_proposals);
+ 
+-        let own_leaf_index = public_group.leftmost_free_index(queued_proposals.iter())?;
++        let own_leaf_index = cb_try!(public_group.leftmost_free_index(queued_proposals.iter()));
+ 
+         let original_wire_format_policy = config.wire_format_policy;
+ 
+@@ -438,7 +438,7 @@ impl VerifiedExternalCommitBuilder {
+             proposal_store.add(queued_proposal);
+         }
+ 
+-        let mut commit_builder = CommitBuilder::<'_, Initial, MlsGroup>::new(mls_group);
++        let mut commit_builder = CommitBuilder::<Initial, MlsGroup>::new(mls_group);
+ 
+         commit_builder.stage.force_self_update = true;
+         commit_builder.stage.bare_aad = Some(aad);
+@@ -452,7 +452,7 @@ impl VerifiedExternalCommitBuilder {
+ }
+ 
+ // Impls that only apply to external commits.
+-impl<'a> CommitBuilder<'a, Initial, MlsGroup> {
++impl CommitBuilder<Initial, MlsGroup> {
+     /// Adds a proposal to the proposals to be committed by value. To add
+     /// multiple proposals, use [`Self::add_proposals`].
+     ///
+@@ -508,7 +508,7 @@ impl<'a> CommitBuilder<'a, Initial, MlsGroup> {
+ }
+ 
+ // Impls that apply only to external commits.
+-impl CommitBuilder<'_, super::Complete, MlsGroup> {
++impl CommitBuilder<super::Complete, MlsGroup> {
+     /// Finalizes and returns the [`MlsGroup`], as well as the
+     /// [`CommitMessageBundle`].
+     ///
+diff --git a/openmls/src/test_utils/single_group_test_framework/mod.rs b/openmls/src/test_utils/single_group_test_framework/mod.rs
+index 2e1813b03..03231e2ce 100644
+--- a/openmls/src/test_utils/single_group_test_framework/mod.rs
++++ b/openmls/src/test_utils/single_group_test_framework/mod.rs
+@@ -279,8 +279,8 @@ where
+     pub async fn build_commit_and_stage(
+         &'b mut self,
+         f: impl FnOnce(
+-            CommitBuilder<'commit_builder, Initial>,
+-        ) -> CommitBuilder<'commit_builder, Initial>,
++            CommitBuilder<Initial, &'commit_builder mut MlsGroup>,
++        ) -> CommitBuilder<Initial, &'commit_builder mut MlsGroup>,
+     ) -> Result<CommitMessageBundle, GroupError<Provider>> {
+         let commit_builder = f(self.group.commit_builder());
+ 

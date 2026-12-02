@@ -1,0 +1,152 @@
+    Limitation avoided: rayon parallel iterators (par_iter / into_par_iter,
+    generic rayon traits) cannot be extracted.
+
+    Changed: TreeSyncDiff::encrypt_path (treekem.rs),
+    PlainUpdatePathNode::encrypt and ParentNode::derive_path (parent_node.rs):
+    use the sequential iterators that were already the wasm32 code path
+    (iter / into_iter, same map + collect into Result). Rayon's indexed
+    collect preserves order, so the results are the same; when several items
+    fail, rayon returns an arbitrary one of the errors, the sequential code
+    the first. The now unused rayon dependency is removed.
+
+
+diff --git a/Cargo.lock b/Cargo.lock
+index 593f3d381..026278e3c 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -572,31 +572,6 @@ version = "1.2.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "790eea4361631c5e7d22598ecd5723ff611904e3344ce8720784c93e3d83d40b"
+ 
+-[[package]]
+-name = "crossbeam-deque"
+-version = "0.8.7"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "5181e0de7b61eb03a81e347d6dd8797bae9da5146707b51077e2d71a54ec0ceb"
+-dependencies = [
+- "crossbeam-epoch",
+- "crossbeam-utils",
+-]
+-
+-[[package]]
+-name = "crossbeam-epoch"
+-version = "0.9.20"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "2d6914041f254d6e9176c01941b21115dcfb7089e55135a35411081bd106ef3f"
+-dependencies = [
+- "crossbeam-utils",
+-]
+-
+-[[package]]
+-name = "crossbeam-utils"
+-version = "0.8.22"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "61803da095bee82a81bb1a452ecc25d3b2f1416d1897eb86430c6159ef717c17"
+-
+ [[package]]
+ name = "crunchy"
+ version = "0.2.4"
+@@ -2250,7 +2225,6 @@ dependencies = [
+  "openmls_traits",
+  "pretty_env_logger",
+  "rand",
+- "rayon",
+  "serde",
+  "serde_bytes",
+  "serde_json",
+@@ -2811,26 +2785,6 @@ version = "0.10.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
+ 
+-[[package]]
+-name = "rayon"
+-version = "1.12.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "fb39b166781f92d482534ef4b4b1b2568f42613b53e5b6c160e24cfbfa30926d"
+-dependencies = [
+- "either",
+- "rayon-core",
+-]
+-
+-[[package]]
+-name = "rayon-core"
+-version = "1.13.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "22e18b0f0062d30d4230b2e85ff77fdfe4326feb054b9783a3460d8435c8ab91"
+-dependencies = [
+- "crossbeam-deque",
+- "crossbeam-utils",
+-]
+-
+ [[package]]
+ name = "refinery"
+ version = "0.10.0"
+diff --git a/openmls/Cargo.toml b/openmls/Cargo.toml
+index 0a2d1de30..87ed25b22 100644
+--- a/openmls/Cargo.toml
++++ b/openmls/Cargo.toml
+@@ -30,7 +30,6 @@ openmls_libcrux_crypto = { workspace = true, optional = true }
+ serde = { workspace = true, features = ["derive"] }
+ log = { version = "0.4", features = ["std"] }
+ tls_codec = { workspace = true }
+-rayon = "^1.12.0"
+ thiserror = { workspace = true }
+ # Only required for tests.
+ rand = { version = "0.10", optional = true }
+diff --git a/openmls/src/treesync/node/parent_node.rs b/openmls/src/treesync/node/parent_node.rs
+index daa344019..310b39068 100644
+--- a/openmls/src/treesync/node/parent_node.rs
++++ b/openmls/src/treesync/node/parent_node.rs
+@@ -3,8 +3,6 @@
+ //! [`UpdatePathNode`] instances.
+ use openmls_traits::crypto::OpenMlsCrypto;
+ use openmls_traits::types::{Ciphersuite, HpkeCiphertext};
+-#[cfg(not(target_arch = "wasm32"))]
+-use rayon::prelude::*;
+ use serde::{Deserialize, Serialize};
+ use thiserror::*;
+ use tls_codec::{TlsDeserialize, TlsDeserializeBytes, TlsSerialize, TlsSize, VLBytes};
+@@ -67,10 +65,7 @@ impl PlainUpdatePathNode {
+         public_keys: &[EncryptionKey],
+         group_context: &[u8],
+     ) -> Result<UpdatePathNode, LibraryError> {
+-        #[cfg(target_arch = "wasm32")]
+         let public_keys = public_keys.iter();
+-        #[cfg(not(target_arch = "wasm32"))]
+-        let public_keys = public_keys.par_iter();
+ 
+         public_keys
+             .map(|pk| {
+@@ -137,9 +132,6 @@ impl ParentNode {
+ 
+         // Iterate over the path secrets and derive a key pair
+ 
+-        #[cfg(not(target_arch = "wasm32"))]
+-        let path_secrets = path_secrets.into_par_iter();
+-        #[cfg(target_arch = "wasm32")]
+         let path_secrets = path_secrets.into_iter();
+ 
+         let (path_with_keypairs, update_path_nodes): PathDerivationResults = path_secrets
+diff --git a/openmls/src/treesync/treekem.rs b/openmls/src/treesync/treekem.rs
+index 14107fc81..6234a4011 100644
+--- a/openmls/src/treesync/treekem.rs
++++ b/openmls/src/treesync/treekem.rs
+@@ -10,8 +10,6 @@ use openmls_traits::{
+     crypto::OpenMlsCrypto,
+     types::{Ciphersuite, HpkeCiphertext},
+ };
+-#[cfg(not(target_arch = "wasm32"))]
+-use rayon::prelude::*;
+ use serde::{Deserialize, Serialize};
+ use tls_codec::{TlsDeserialize, TlsDeserializeBytes, TlsSerialize, TlsSize};
+ 
+@@ -95,9 +93,6 @@ impl TreeSyncDiff<'_> {
+ 
+         // Encrypt the secrets
+ 
+-        #[cfg(not(target_arch = "wasm32"))]
+-        let resolved_path = path.par_iter().zip(copath_resolutions.par_iter());
+-        #[cfg(target_arch = "wasm32")]
+         let resolved_path = path.iter().zip(copath_resolutions.iter());
+ 
+         resolved_path

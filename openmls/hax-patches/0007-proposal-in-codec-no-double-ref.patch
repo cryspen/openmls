@@ -1,0 +1,54 @@
+    Aeneas limitation avoided: "Nested borrows are not supported yet"
+    (`Size`/`Serialize` impls of `ProposalIn`).
+
+    The serialization of `ProposalIn` was implemented on `&ProposalIn`, with the
+    impls on `ProposalIn` delegating to it: the bodies thus took a `&&ProposalIn`,
+    a nested borrow, which Aeneas doesn't support.
+
+    This swaps the two impls: the bodies are now implemented on `ProposalIn`
+    (taking `&ProposalIn`; the `match self` binds the same references), and the
+    impls on `&ProposalIn` delegate to them. Behaviour is unchanged.
+
+
+diff --git a/openmls/src/messages/codec.rs b/openmls/src/messages/codec.rs
+index 3a922ddb0..2bf7277cc 100644
+--- a/openmls/src/messages/codec.rs
++++ b/openmls/src/messages/codec.rs
+@@ -61,7 +61,7 @@ impl Serialize for Proposal {
+     }
+ }
+ 
+-impl Size for &ProposalIn {
++impl Size for ProposalIn {
+     fn tls_serialized_len(&self) -> usize {
+         self.proposal_type().tls_serialized_len()
+             + match self {
+@@ -82,13 +82,13 @@ impl Size for &ProposalIn {
+     }
+ }
+ 
+-impl Size for ProposalIn {
++impl Size for &ProposalIn {
+     fn tls_serialized_len(&self) -> usize {
+-        (&self).tls_serialized_len()
++        (**self).tls_serialized_len()
+     }
+ }
+ 
+-impl Serialize for &ProposalIn {
++impl Serialize for ProposalIn {
+     fn tls_serialize<W: std::io::Write>(&self, writer: &mut W) -> Result<usize, tls_codec::Error> {
+         let written = self.proposal_type().tls_serialize(writer)?;
+         match self {
+@@ -110,9 +110,9 @@ impl Serialize for &ProposalIn {
+     }
+ }
+ 
+-impl Serialize for ProposalIn {
++impl Serialize for &ProposalIn {
+     fn tls_serialize<W: std::io::Write>(&self, writer: &mut W) -> Result<usize, tls_codec::Error> {
+-        (&self).tls_serialize(writer)
++        (**self).tls_serialize(writer)
+     }
+ }
+ 

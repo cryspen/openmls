@@ -1,0 +1,77 @@
+    Aeneas limitation avoided: "Joining region abstractions containing shared loans
+    whose shared value contains borrows is not supported yet"
+    (TreeSyncDiff::decrypt_path).
+
+    The final loop of `decrypt_path` (ValSem204: the public keys of the update path
+    must match the derived ones) runs in a context containing shared loans whose
+    values contain borrows (the `TreeSyncDiff<'_>`, the `&[&EncryptionKeyPair]`,
+    the `DecryptPathParams<'_>`), and Aeneas can't join such contexts at the loop
+    entry.
+
+    This moves the loop to a free function `check_derived_path_public_keys`, which
+    only takes the update path, the position and the derived path, called with `?`
+    at the same place. Behaviour is unchanged.
+
+
+diff --git a/openmls/src/treesync/treekem.rs b/openmls/src/treesync/treekem.rs
+index 0a47825cd..14107fc81 100644
+--- a/openmls/src/treesync/treekem.rs
++++ b/openmls/src/treesync/treekem.rs
+@@ -26,7 +26,7 @@ use super::{
+     ApplyUpdatePathError, LeafNode,
+ };
+ use crate::{
+-    binary_tree::array_representation::LeafNodeIndex,
++    binary_tree::array_representation::{LeafNodeIndex, ParentNodeIndex},
+     ciphersuite::{hpke, signable::Verifiable, HpkePublicKey},
+     error::LibraryError,
+     messages::{proposals::AddProposal, EncryptedGroupSecrets, GroupSecrets, PathSecret},
+@@ -34,6 +34,30 @@ use crate::{
+     treesync::node::NodeReference,
+ };
+ 
++/// Check that the public keys of the update path, starting at
++/// `path_position`, match the ones of the derived path.
++///
++/// This loop of [`TreeSyncDiff::decrypt_path`] is in a separate function:
++/// Aeneas doesn't support joining the contexts of a loop in the presence of
++/// shared loans whose value contains borrows (there, the `TreeSyncDiff<'_>`,
++/// the `&[&EncryptionKeyPair]`, ...).
++fn check_derived_path_public_keys(
++    update_path: &[UpdatePathNode],
++    path_position: usize,
++    derived_path: &[(ParentNodeIndex, ParentNode)],
++) -> Result<(), ApplyUpdatePathError> {
++    for (update_parent_node, (_, derived_parent_node)) in update_path
++        .iter()
++        .skip(path_position)
++        .zip(derived_path.iter())
++    {
++        if update_parent_node.public_key() != derived_parent_node.public_key() {
++            return Err(ApplyUpdatePathError::PathMismatch);
++        }
++    }
++    Ok(())
++}
++
+ impl TreeSyncDiff<'_> {
+     /// Encrypt the given `path` to the nodes in the copath resolution of the
+     /// owner of this [`TreeSyncDiff`]. The `group_context` is used in the
+@@ -141,16 +165,7 @@ impl TreeSyncDiff<'_> {
+         // We now check that the public keys in the update path and in the
+         // derived path match up.
+         // ValSem204: Public keys from Path must be verified and match the private keys from the direct path
+-        for (update_parent_node, (_, derived_parent_node)) in params
+-            .update_path
+-            .iter()
+-            .skip(path_position)
+-            .zip(derived_path.iter())
+-        {
+-            if update_parent_node.public_key() != derived_parent_node.public_key() {
+-                return Err(ApplyUpdatePathError::PathMismatch);
+-            }
+-        }
++        check_derived_path_public_keys(params.update_path, path_position, &derived_path)?;
+ 
+         Ok((keypairs, commit_secret))
+     }

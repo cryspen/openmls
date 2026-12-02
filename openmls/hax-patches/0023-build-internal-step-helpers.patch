@@ -1,0 +1,458 @@
+    Even with the Welcome / GroupInfo construction moved out (patch 0022),
+    aeneas runs out of memory (> 60 GB) on the symbolic execution of
+    `CommitBuilder<LoadedPsks>::build_internal`. Move three more steps into
+    free functions, each taking only what it reads:
+
+    - `validate_commit_proposals`: the ValSem proposal validation chain;
+    - `compute_commit_path`: the update path computation (or the group context
+      update when no path is required);
+    - `commit_key_schedule`: joiner secret, PSK secret, key schedule, welcome
+      secret and provisional epoch secrets.
+
+    The code is moved verbatim (same calls, in the same order, same error
+    conversions through `?` into `CreateCommitError`); the condition for a path
+    is computed in the caller with the same short-circuiting `||`. Also rustfmt
+    two lines of `build_welcome_and_group_info` (patch 0022).
+
+
+diff --git a/openmls/src/group/mls_group/commit_builder.rs b/openmls/src/group/mls_group/commit_builder.rs
+index 37f0a79a5..3f8d6e74e 100644
+--- a/openmls/src/group/mls_group/commit_builder.rs
++++ b/openmls/src/group/mls_group/commit_builder.rs
+@@ -1029,71 +1029,15 @@ impl<'a, G: BorrowMut<MlsGroup>> CommitBuilder<'a, LoadedPsks, G> {
+ 
+         // Validate the proposals by doing the following checks:
+ 
+-        // ValSem113: All Proposals: The proposal type must be supported by all
+-        // members of the group
+-        group
+-            .public_group
+-            .validate_proposal_type_support(&proposal_queue)?;
+-        // ValSem101
+-        // ValSem102
+-        // ValSem103
+-        // ValSem104
+-        let path_leaf_signature_key = cur_stage
+-            .leaf_node_parameters
+-            .credential_with_key()
+-            .map(|credential_with_key| &credential_with_key.signature_key);
+-        group.public_group.validate_key_uniqueness(
++        validate_commit_proposals(
++            &group.public_group,
+             &proposal_queue,
+-            None,
+             &sender,
+-            path_leaf_signature_key,
++            &cur_stage.leaf_node_parameters,
++            lifetime_policy,
++            own_leaf_index,
++            is_external_commit,
+         )?;
+-        // ValSem105
+-        group
+-            .public_group
+-            .validate_add_proposals(&proposal_queue, lifetime_policy)?;
+-        // ValSem106
+-        // ValSem109
+-        group.public_group.validate_capabilities(&proposal_queue)?;
+-        // ValSem107
+-        // ValSem108
+-        group
+-            .public_group
+-            .validate_remove_proposals(&proposal_queue)?;
+-        // Also validates branch PSK proposals: a resumption PSK of usage `Branch` or `ReInit`
+-        // is only accepted at epoch 0 (i.e. in the initial commit),
+-        group
+-            .public_group
+-            .validate_pre_shared_key_proposals(&proposal_queue)?;
+-        // https://validation.openmls.tech/#valn0309
+-        // https://validation.openmls.tech/#valn0901
+-        group
+-            .public_group
+-            .validate_reinit_proposals(&proposal_queue)?;
+-        // Validate update proposals for member commits
+-        // ValSem110
+-        // ValSem111
+-        // ValSem112
+-        group
+-            .public_group
+-            .validate_update_proposals(&proposal_queue, own_leaf_index)?;
+-
+-        // ValSem208
+-        // ValSem209
+-        group
+-            .public_group
+-            .validate_group_context_extensions_proposal(&proposal_queue)?;
+-
+-        #[cfg(feature = "extensions-draft")]
+-        group
+-            .public_group
+-            .validate_app_data_update_proposals_and_group_context(&proposal_queue)?;
+-
+-        if is_external_commit {
+-            group
+-                .public_group
+-                .validate_external_commit(&proposal_queue)?;
+-        }
+ 
+         let proposal_reference_list = proposal_queue.commit_list();
+ 
+@@ -1152,60 +1096,25 @@ impl<'a, G: BorrowMut<MlsGroup>> CommitBuilder<'a, LoadedPsks, G> {
+ 
+         // A new signer always requires a path: the new signature key only
+         // becomes part of the group state through the UpdatePath leaf.
+-        let path_computation_result =
+-            // If path is needed, compute path values
+-            if apply_proposals_values.path_required
+-                || contains_own_updates
+-                || cur_stage.force_self_update
+-                || !cur_stage.leaf_node_parameters.is_empty()
+-                || new_signer.is_some()
+-            {
+-                let commit_type = if is_external_commit {
+-                    CommitType::External
+-                } else {
+-                    CommitType::Member
+-                };
+-                // Build the leaf node constraints from the old state and add
+-                // group context extensions as they may change.
+-                let mut leaf_node_constraints = group.public_group.leaf_node_constraints();
+-                if let Some(extensions) = &apply_proposals_values.extensions {
+-                    leaf_node_constraints.add_group_context_extensions(extensions);
+-                }
+-                // Process the path. This includes updating the provisional
+-                // group context by updating the epoch and computing the new
+-                // tree hash.
+-                match new_signer {
+-                    Some(new_signer) => diff.compute_path(
+-                        rand,
+-                        crypto,
+-                        own_leaf_index,
+-                        apply_proposals_values.exclusion_list(),
+-                        &commit_type,
+-                        &cur_stage.leaf_node_parameters,
+-                        new_signer,
+-                        apply_proposals_values.extensions.clone(),
+-                        leaf_node_constraints,
+-                        own_update_override,
+-                    )?,
+-                    None => diff.compute_path(
+-                        rand,
+-                        crypto,
+-                        own_leaf_index,
+-                        apply_proposals_values.exclusion_list(),
+-                        &commit_type,
+-                        &cur_stage.leaf_node_parameters,
+-                        old_signer,
+-                        apply_proposals_values.extensions.clone(),
+-                        leaf_node_constraints,
+-                        own_update_override,
+-                    )?,
+-                }
+-            } else {
+-                // If path is not needed, update the group context and return
+-                // empty path processing results
+-                diff.update_group_context(crypto, apply_proposals_values.extensions.clone())?;
+-                PathComputationResult::default()
+-            };
++        let path_required = apply_proposals_values.path_required
++            || contains_own_updates
++            || cur_stage.force_self_update
++            || !cur_stage.leaf_node_parameters.is_empty()
++            || new_signer.is_some();
++        let path_computation_result = compute_commit_path(
++            &mut diff,
++            &group.public_group,
++            rand,
++            crypto,
++            own_leaf_index,
++            &apply_proposals_values,
++            path_required,
++            is_external_commit,
++            &cur_stage.leaf_node_parameters,
++            old_signer,
++            new_signer,
++            own_update_override,
++        )?;
+ 
+         let update_path_leaf_node = path_computation_result
+             .encrypted_path
+@@ -1259,45 +1168,24 @@ impl<'a, G: BorrowMut<MlsGroup>> CommitBuilder<'a, LoadedPsks, G> {
+         // Update the confirmed transcript hash using the commit we just created.
+         diff.update_confirmed_transcript_hash(crypto, &authenticated_content)?;
+ 
+-        let serialized_provisional_group_context = diff
+-            .group_context()
+-            .tls_serialize_detached()
+-            .map_err(LibraryError::missing_bound_check)?;
+-
+-        let joiner_secret = JoinerSecret::new(
++        let (
++            joiner_secret,
++            welcome_secret,
++            epoch_secrets_result,
++            serialized_provisional_group_context,
++        ) = commit_key_schedule(
+             crypto,
+             ciphersuite,
++            &diff,
+             path_computation_result.commit_secret,
+             group.group_epoch_secrets().init_secret(),
+-            &serialized_provisional_group_context,
+-        )
+-        .map_err(LibraryError::unexpected_crypto_error)?;
+-
+-        // Prepare the PskSecret
+-        let psk_secret = PskSecret::new(crypto, ciphersuite, psks)?;
+-
+-        // Create key schedule
+-        let mut key_schedule = KeySchedule::init(ciphersuite, crypto, &joiner_secret, psk_secret)?;
+-
+-        let serialized_provisional_group_context = diff
+-            .group_context()
+-            .tls_serialize_detached()
+-            .map_err(LibraryError::missing_bound_check)?;
+-
+-        let welcome_secret = key_schedule
+-            .welcome(crypto, ciphersuite)
+-            .map_err(|_| LibraryError::custom("Using the key schedule in the wrong state"))?;
+-        key_schedule
+-            .add_context(crypto, &serialized_provisional_group_context)
+-            .map_err(|_| LibraryError::custom("Using the key schedule in the wrong state"))?;
++            psks,
++        )?;
+         let EpochSecretsResult {
+             epoch_secrets: provisional_epoch_secrets,
+             #[cfg(feature = "extensions-draft")]
+             application_exporter,
+-        } = key_schedule
+-            .epoch_secrets(crypto, ciphersuite)
+-            .map_err(|_| LibraryError::custom("Using the key schedule in the wrong state"))?;
+-
++        } = epoch_secrets_result;
+         // Calculate the confirmation tag
+         let confirmation_tag = provisional_epoch_secrets
+             .confirmation_key()
+@@ -1888,8 +1776,7 @@ fn build_welcome_and_group_info<S: Signer>(
+         (None, None)
+     } else {
+         // Create the ratchet tree extension if necessary
+-        let mut extensions_list =
+-            ratchet_tree_extension_list(&diff, use_ratchet_tree_extension);
++        let mut extensions_list = ratchet_tree_extension_list(&diff, use_ratchet_tree_extension);
+         // Append rest of extensions
+         extensions_list.extend(other_extensions);
+ 
+@@ -1942,8 +1829,7 @@ fn build_welcome_and_group_info<S: Signer>(
+                 )?;
+ 
+                 // Create welcome message
+-                let welcome =
+-                    Welcome::new(ciphersuite, encrypted_secrets, encrypted_group_info);
++                let welcome = Welcome::new(ciphersuite, encrypted_secrets, encrypted_group_info);
+                 Ok(welcome)
+             })
+             .transpose()?;
+@@ -1985,6 +1871,202 @@ fn build_welcome_and_group_info<S: Signer>(
+     Ok(result)
+ }
+ 
++/// Validates the proposals of a commit being built. Part of
++/// `CommitBuilder::<LoadedPsks>::build_internal`.
++///
++/// hax/aeneas: split out of `build_internal`, whose symbolic state is too large
++/// for aeneas to explore in one function (out of memory).
++#[allow(clippy::too_many_arguments)]
++fn validate_commit_proposals(
++    public_group: &crate::group::PublicGroup,
++    proposal_queue: &ProposalQueue,
++    sender: &Sender,
++    leaf_node_parameters: &LeafNodeParameters,
++    lifetime_policy: LeafNodeLifetimePolicy,
++    own_leaf_index: LeafNodeIndex,
++    is_external_commit: bool,
++) -> Result<(), CreateCommitError> {
++    // ValSem113: All Proposals: The proposal type must be supported by all
++    // members of the group
++    public_group.validate_proposal_type_support(proposal_queue)?;
++    // ValSem101
++    // ValSem102
++    // ValSem103
++    // ValSem104
++    let path_leaf_signature_key = leaf_node_parameters
++        .credential_with_key()
++        .map(|credential_with_key| &credential_with_key.signature_key);
++    public_group.validate_key_uniqueness(proposal_queue, None, sender, path_leaf_signature_key)?;
++    // ValSem105
++    public_group.validate_add_proposals(proposal_queue, lifetime_policy)?;
++    // ValSem106
++    // ValSem109
++    public_group.validate_capabilities(proposal_queue)?;
++    // ValSem107
++    // ValSem108
++    public_group.validate_remove_proposals(proposal_queue)?;
++    // Also validates branch PSK proposals: a resumption PSK of usage `Branch` or `ReInit`
++    // is only accepted at epoch 0 (i.e. in the initial commit),
++    public_group.validate_pre_shared_key_proposals(proposal_queue)?;
++    // https://validation.openmls.tech/#valn0309
++    // https://validation.openmls.tech/#valn0901
++    public_group.validate_reinit_proposals(proposal_queue)?;
++    // Validate update proposals for member commits
++    // ValSem110
++    // ValSem111
++    // ValSem112
++    public_group.validate_update_proposals(proposal_queue, own_leaf_index)?;
++
++    // ValSem208
++    // ValSem209
++    public_group.validate_group_context_extensions_proposal(proposal_queue)?;
++
++    #[cfg(feature = "extensions-draft")]
++    public_group.validate_app_data_update_proposals_and_group_context(proposal_queue)?;
++
++    if is_external_commit {
++        public_group.validate_external_commit(proposal_queue)?;
++    }
++
++    Ok(())
++}
++
++/// Computes the update path of a commit being built if `path_required`, and
++/// otherwise only updates the group context of `diff`. Part of
++/// `CommitBuilder::<LoadedPsks>::build_internal`.
++///
++/// hax/aeneas: split out of `build_internal` (see `validate_commit_proposals`).
++#[allow(clippy::too_many_arguments)]
++fn compute_commit_path<S: Signer>(
++    diff: &mut crate::group::public_group::diff::PublicGroupDiff<'_>,
++    public_group: &crate::group::PublicGroup,
++    rand: &impl OpenMlsRand,
++    crypto: &impl OpenMlsCrypto,
++    own_leaf_index: LeafNodeIndex,
++    apply_proposals_values: &crate::group::public_group::diff::apply_proposals::ApplyProposalsValues,
++    path_required: bool,
++    is_external_commit: bool,
++    leaf_node_parameters: &LeafNodeParameters,
++    old_signer: &impl Signer,
++    new_signer: Option<&S>,
++    own_update_override: Option<crate::treesync::diff::OwnUpdatePathOverride>,
++) -> Result<PathComputationResult, CreateCommitError> {
++    // If path is needed, compute path values
++    if path_required {
++        let commit_type = if is_external_commit {
++            CommitType::External
++        } else {
++            CommitType::Member
++        };
++        // Build the leaf node constraints from the old state and add
++        // group context extensions as they may change.
++        let mut leaf_node_constraints = public_group.leaf_node_constraints();
++        if let Some(extensions) = &apply_proposals_values.extensions {
++            leaf_node_constraints.add_group_context_extensions(extensions);
++        }
++        // Process the path. This includes updating the provisional
++        // group context by updating the epoch and computing the new
++        // tree hash.
++        let result = match new_signer {
++            Some(new_signer) => diff.compute_path(
++                rand,
++                crypto,
++                own_leaf_index,
++                apply_proposals_values.exclusion_list(),
++                &commit_type,
++                leaf_node_parameters,
++                new_signer,
++                apply_proposals_values.extensions.clone(),
++                leaf_node_constraints,
++                own_update_override,
++            )?,
++            None => diff.compute_path(
++                rand,
++                crypto,
++                own_leaf_index,
++                apply_proposals_values.exclusion_list(),
++                &commit_type,
++                leaf_node_parameters,
++                old_signer,
++                apply_proposals_values.extensions.clone(),
++                leaf_node_constraints,
++                own_update_override,
++            )?,
++        };
++        Ok(result)
++    } else {
++        // If path is not needed, update the group context and return
++        // empty path processing results
++        diff.update_group_context(crypto, apply_proposals_values.extensions.clone())?;
++        Ok(PathComputationResult::default())
++    }
++}
++
++/// Runs the key schedule of a commit being built: returns the joiner secret,
++/// the welcome secret, the provisional epoch secrets and the serialized
++/// provisional group context. Part of
++/// `CommitBuilder::<LoadedPsks>::build_internal`.
++///
++/// hax/aeneas: split out of `build_internal` (see `validate_commit_proposals`).
++fn commit_key_schedule(
++    crypto: &impl OpenMlsCrypto,
++    ciphersuite: openmls_traits::types::Ciphersuite,
++    diff: &crate::group::public_group::diff::PublicGroupDiff<'_>,
++    commit_secret: Option<crate::schedule::CommitSecret>,
++    init_secret: &crate::schedule::InitSecret,
++    psks: Vec<(PreSharedKeyId, Secret)>,
++) -> Result<
++    (
++        JoinerSecret,
++        crate::schedule::WelcomeSecret,
++        EpochSecretsResult,
++        Vec<u8>,
++    ),
++    CreateCommitError,
++> {
++    let serialized_provisional_group_context = diff
++        .group_context()
++        .tls_serialize_detached()
++        .map_err(LibraryError::missing_bound_check)?;
++
++    let joiner_secret = JoinerSecret::new(
++        crypto,
++        ciphersuite,
++        commit_secret,
++        init_secret,
++        &serialized_provisional_group_context,
++    )
++    .map_err(LibraryError::unexpected_crypto_error)?;
++
++    // Prepare the PskSecret
++    let psk_secret = PskSecret::new(crypto, ciphersuite, psks)?;
++
++    // Create key schedule
++    let mut key_schedule = KeySchedule::init(ciphersuite, crypto, &joiner_secret, psk_secret)?;
++
++    let serialized_provisional_group_context = diff
++        .group_context()
++        .tls_serialize_detached()
++        .map_err(LibraryError::missing_bound_check)?;
++
++    let welcome_secret = key_schedule
++        .welcome(crypto, ciphersuite)
++        .map_err(|_| LibraryError::custom("Using the key schedule in the wrong state"))?;
++    key_schedule
++        .add_context(crypto, &serialized_provisional_group_context)
++        .map_err(|_| LibraryError::custom("Using the key schedule in the wrong state"))?;
++    let epoch_secrets_result = key_schedule
++        .epoch_secrets(crypto, ciphersuite)
++        .map_err(|_| LibraryError::custom("Using the key schedule in the wrong state"))?;
++
++    Ok((
++        joiner_secret,
++        welcome_secret,
++        epoch_secrets_result,
++        serialized_provisional_group_context,
++    ))
++}
++
+ /// The extension list of the GroupInfo built in `build_internal`, initialized
+ /// with the ratchet tree extension if `use_ratchet_tree_extension` is set.
+ ///

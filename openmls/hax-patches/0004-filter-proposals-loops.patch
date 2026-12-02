@@ -1,0 +1,50 @@
+    Aeneas limitation avoided: "Breaks to outer loops are not supported yet"
+    (ProposalQueue::filter_proposals).
+
+    The function has three sequential loops; the first and the last one contain
+    early returns (`return Err(..)`, `?`). Charon nests the later loops inside the
+    exit branch of the first one, and compiles the `?` of the last loop to a break
+    to the outer loop, which Aeneas doesn't support.
+
+    This moves the last loop (building the queue from the retained proposal
+    references) to a private helper `ProposalQueue::from_proposal_refs`, called
+    with `?` at the same place, with the same iterator. Behaviour is unchanged.
+
+
+diff --git a/openmls/src/group/mls_group/proposal_store.rs b/openmls/src/group/mls_group/proposal_store.rs
+index 0d951c93d..a5ec1ce33 100644
+--- a/openmls/src/group/mls_group/proposal_store.rs
++++ b/openmls/src/group/mls_group/proposal_store.rs
+@@ -663,15 +663,30 @@ impl ProposalQueue {
+         }
+ 
+         // Only retain `adds` and `valid_proposals`
++        let proposal_queue =
++            Self::from_proposal_refs(adds.iter().chain(valid_proposals.iter()), &proposal_pool)?;
++        Ok((proposal_queue, contains_own_updates))
++    }
++
++    /// Build a [`ProposalQueue`] with the proposals of `proposal_pool` referenced
++    /// by `proposal_references`, in this order.
++    ///
++    /// This is a separate function because Charon nests sequential loops
++    /// containing early returns, and Aeneas doesn't support breaks to outer
++    /// loops (this loop's `?` was compiled to one).
++    fn from_proposal_refs<'a>(
++        proposal_references: impl Iterator<Item = &'a ProposalRef>,
++        proposal_pool: &HashMap<ProposalRef, QueuedProposal>,
++    ) -> Result<Self, ProposalQueueError> {
+         let mut proposal_queue = ProposalQueue::default();
+-        for proposal_reference in adds.iter().chain(valid_proposals.iter()) {
++        for proposal_reference in proposal_references {
+             let queued_proposal = proposal_pool
+                 .get(proposal_reference)
+                 .cloned()
+                 .ok_or(ProposalQueueError::ProposalNotFound)?;
+             proposal_queue.add(queued_proposal);
+         }
+-        Ok((proposal_queue, contains_own_updates))
++        Ok(proposal_queue)
+     }
+ 
+     /// Returns `true` if all `ProposalRef` values from the list are

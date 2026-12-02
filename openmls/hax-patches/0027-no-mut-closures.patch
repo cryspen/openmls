@@ -1,0 +1,83 @@
+    Avoid closures taking or returning `&mut`: `AbDiff::shrink_tree` collects
+    the out-of-range keys and removes them instead of `BTreeMap::retain`;
+    `apply_ratchet_update` uses explicit matches instead of `and_then`.
+    Same behaviour.
+
+
+diff --git a/openmls/src/binary_tree/array_representation/diff.rs b/openmls/src/binary_tree/array_representation/diff.rs
+index 3eb61df91..dda91e9c9 100644
+--- a/openmls/src/binary_tree/array_representation/diff.rs
++++ b/openmls/src/binary_tree/array_representation/diff.rs
+@@ -173,11 +173,27 @@ impl<L: Clone + Debug + Default, P: Clone + Debug + Default> AbDiff<'_, L, P> {
+         self.size.dec();
+         // We also need to remove nodes from the diff that are now outside the
+         // tree.
+-        self.leaf_diff
+-            .retain(|&index, _| index.u32() < self.size.leaf_count());
++        let leaf_count = self.size.leaf_count();
++        let parent_count = self.size.parent_count();
++        let mut outside_leaves = Vec::new();
++        for index in self.leaf_diff.keys() {
++            if index.u32() >= leaf_count {
++                outside_leaves.push(*index);
++            }
++        }
++        for index in outside_leaves {
++            self.leaf_diff.remove(&index);
++        }
+ 
+-        self.parent_diff
+-            .retain(|&index, _| index.u32() < self.size.parent_count());
++        let mut outside_parents = Vec::new();
++        for index in self.parent_diff.keys() {
++            if index.u32() >= parent_count {
++                outside_parents.push(*index);
++            }
++        }
++        for index in outside_parents {
++            self.parent_diff.remove(&index);
++        }
+         Ok(())
+     }
+ 
+diff --git a/openmls/src/group/mls_group/processing.rs b/openmls/src/group/mls_group/processing.rs
+index ae6a2559e..f4a8887ae 100644
+--- a/openmls/src/group/mls_group/processing.rs
++++ b/openmls/src/group/mls_group/processing.rs
+@@ -965,15 +965,27 @@ impl MlsGroup {
+         ratchet_update: EpochRatchetUpdate,
+     ) -> Result<(), ProcessMessageError<Provider::StorageError>> {
+         let sender_ratchet_configuration = *self.configuration().sender_ratchet_configuration();
+-        self.message_secrets_for_epoch_mut(ratchet_update.epoch)
+-            .and_then(|message_secrets| {
+-                message_secrets
+-                    .secret_tree_mut()
+-                    .apply_decryption_update(ratchet_update.update, &sender_ratchet_configuration)
+-            })
+-            .map_err(|_| {
+-                LibraryError::custom("Message secrets of a decrypted message are missing")
+-            })?;
++        let message_secrets = match self.message_secrets_for_epoch_mut(ratchet_update.epoch) {
++            Ok(message_secrets) => message_secrets,
++            Err(_) => {
++                return Err(
++                    LibraryError::custom("Message secrets of a decrypted message are missing")
++                        .into(),
++                );
++            }
++        };
++        match message_secrets
++            .secret_tree_mut()
++            .apply_decryption_update(ratchet_update.update, &sender_ratchet_configuration)
++        {
++            Ok(()) => {}
++            Err(_) => {
++                return Err(
++                    LibraryError::custom("Message secrets of a decrypted message are missing")
++                        .into(),
++                );
++            }
++        }
+         provider
+             .storage()
+             .write_message_secrets(self.group_id(), &self.message_secrets_store)

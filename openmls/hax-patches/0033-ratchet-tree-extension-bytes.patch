@@ -1,0 +1,276 @@
+    Limitation avoided: type cycle Extension -> RatchetTreeExtension ->
+    RatchetTreeIn -> NodeIn -> LeafNodeIn -> Extensions -> Extension (Lean
+    rejects it; the extension had to be opaque).
+
+    RatchetTreeExtension now stores the encoded tree as tls_codec::VLBytes
+    (same wire format: varint length + encoded nodes). Changed:
+    - RatchetTreeExtension::new -> Result<Self, LibraryError> (serializes);
+      callers: export_group_info_with_additional_extensions,
+      ratchet_tree_extension_list (build_internal), extensions tests.
+    - RatchetTreeExtension::ratchet_tree -> Result<RatchetTreeIn,
+      tls_codec::Error> (decodes on demand, owned); callers: the 4 join paths
+      in creation.rs / external_commits.rs, kat_treekem, book test.
+
+    Behaviour: a malformed tree used to fail GroupInfo deserialization. For
+    Welcomes it still does (GroupInfo::try_from_ciphertext decodes the tree
+    and returns GroupInfoError::Malformed). For a GroupInfo received as
+    MlsMessageIn (external join, vc joins) it now fails when the tree is
+    resolved, with the new CreationFromExternalError::MalformedRatchetTree
+    (wrapped in the caller's error). serde format of the extension changes
+    (bytes); not part of any persisted/KAT format.
+
+
+diff --git a/openmls/src/extensions/ratchet_tree_extension.rs b/openmls/src/extensions/ratchet_tree_extension.rs
+index 7df70b302..02ca5cdae 100644
+--- a/openmls/src/extensions/ratchet_tree_extension.rs
++++ b/openmls/src/extensions/ratchet_tree_extension.rs
+@@ -1,7 +1,13 @@
+-use tls_codec::{TlsDeserialize, TlsDeserializeBytes, TlsSerialize, TlsSize};
++use tls_codec::{
++    Deserialize as TlsDeserializeTrait, Serialize as TlsSerializeTrait, TlsDeserialize,
++    TlsDeserializeBytes, TlsSerialize, TlsSize, VLBytes,
++};
+ 
+ use super::{Deserialize, Serialize};
+-use crate::treesync::{RatchetTree, RatchetTreeIn};
++use crate::{
++    error::LibraryError,
++    treesync::{RatchetTree, RatchetTreeIn},
++};
+ 
+ /// # Ratchet Tree Extension.
+ ///
+@@ -25,19 +31,34 @@ use crate::treesync::{RatchetTree, RatchetTreeIn};
+     TlsSize,
+ )]
+ pub struct RatchetTreeExtension {
+-    ratchet_tree: RatchetTreeIn,
++    // The TLS encoding of a `RatchetTreeIn` is a variable-length vector of
++    // optional nodes, i.e. exactly the encoding of a `VLBytes` holding the
++    // encoded nodes. The tree is stored in this form (and decoded on demand by
++    // `ratchet_tree`) to avoid the type cycle `Extension` ->
++    // `RatchetTreeExtension` -> `RatchetTreeIn` -> `NodeIn` -> `LeafNodeIn` ->
++    // `Extensions` -> `Extension`.
++    ratchet_tree: VLBytes,
+ }
+ 
+ impl RatchetTreeExtension {
+     /// Build a new extension from a vector of [`Node`](crate::treesync::node::Node)s.
+-    pub fn new(ratchet_tree: RatchetTree) -> Self {
+-        RatchetTreeExtension {
+-            ratchet_tree: ratchet_tree.into(),
+-        }
++    pub fn new(ratchet_tree: RatchetTree) -> Result<Self, LibraryError> {
++        let serialized = ratchet_tree
++            .tls_serialize_detached()
++            .map_err(LibraryError::missing_bound_check)?;
++        // `serialized` is the variable-length vector encoding of the nodes,
++        // which is the encoding of the `VLBytes` holding the encoded nodes.
++        let ratchet_tree = VLBytes::tls_deserialize_exact(serialized.as_slice())
++            .map_err(LibraryError::missing_bound_check)?;
++        Ok(RatchetTreeExtension { ratchet_tree })
+     }
+ 
+-    /// Return the [`RatchetTreeIn`] from this extension.
+-    pub fn ratchet_tree(&self) -> &RatchetTreeIn {
+-        &self.ratchet_tree
++    /// Decode and return the [`RatchetTreeIn`] from this extension.
++    ///
++    /// Returns an error if the stored bytes are not a valid encoding of a
++    /// ratchet tree.
++    pub fn ratchet_tree(&self) -> Result<RatchetTreeIn, tls_codec::Error> {
++        let serialized = self.ratchet_tree.tls_serialize_detached()?;
++        RatchetTreeIn::tls_deserialize_exact(serialized.as_slice())
+     }
+ }
+diff --git a/openmls/src/extensions/tests.rs b/openmls/src/extensions/tests.rs
+index eb68cc639..7ddc16f05 100644
+--- a/openmls/src/extensions/tests.rs
++++ b/openmls/src/extensions/tests.rs
+@@ -321,9 +321,9 @@ fn wrong_extension_with_group_context_extensions() {
+     );
+ 
+     // create an extension that we can check for later
+-    let test_extension = Extension::RatchetTree(RatchetTreeExtension::new(
+-        RatchetTreeIn::from_nodes(vec![]).into(),
+-    ));
++    let test_extension = Extension::RatchetTree(
++        RatchetTreeExtension::new(RatchetTreeIn::from_nodes(vec![]).into()).unwrap(),
++    );
+     let err = Extensions::<GroupContext>::single(test_extension.clone()).expect_err(
+         "should not be able to put non-group-context extension into group context extensions",
+     );
+diff --git a/openmls/src/group/mls_group/commit_builder.rs b/openmls/src/group/mls_group/commit_builder.rs
+index 8b490815f..a56758cdb 100644
+--- a/openmls/src/group/mls_group/commit_builder.rs
++++ b/openmls/src/group/mls_group/commit_builder.rs
+@@ -1814,7 +1814,7 @@ fn build_welcome_and_group_info<S: Signer>(
+         (None, None)
+     } else {
+         // Create the ratchet tree extension if necessary
+-        let mut extensions_list = ratchet_tree_extension_list(&diff, use_ratchet_tree_extension);
++        let mut extensions_list = ratchet_tree_extension_list(&diff, use_ratchet_tree_extension)?;
+         // Append rest of extensions
+         extensions_list.extend(other_extensions);
+ 
+@@ -2113,14 +2113,14 @@ fn commit_key_schedule(
+ fn ratchet_tree_extension_list(
+     diff: &crate::group::public_group::diff::PublicGroupDiff<'_>,
+     use_ratchet_tree_extension: bool,
+-) -> Vec<Extension> {
++) -> Result<Vec<Extension>, LibraryError> {
+     let mut extensions_list = vec![];
+     if use_ratchet_tree_extension {
+         extensions_list.push(Extension::RatchetTree(RatchetTreeExtension::new(
+             diff.export_ratchet_tree(),
+-        )));
++        )?));
+     };
+-    extensions_list
++    Ok(extensions_list)
+ }
+ 
+ #[cfg(test)]
+diff --git a/openmls/src/group/mls_group/commit_builder/external_commits.rs b/openmls/src/group/mls_group/commit_builder/external_commits.rs
+index 93e946644..474966c95 100644
+--- a/openmls/src/group/mls_group/commit_builder/external_commits.rs
++++ b/openmls/src/group/mls_group/commit_builder/external_commits.rs
+@@ -218,7 +218,14 @@ impl ExternalCommitBuilder {
+ 
+         // Set nodes either from the extension or from the `ratchet_tree`.
+         let ratchet_tree = match verifiable_group_info.extensions().ratchet_tree() {
+-            Some(extension) => extension.ratchet_tree().clone(),
++            Some(extension) => match extension.ratchet_tree() {
++                Ok(ratchet_tree) => ratchet_tree,
++                Err(_) => {
++                    return Err(ExternalCommitBuilderError::PublicGroupError(
++                        CreationFromExternalError::MalformedRatchetTree,
++                    ))
++                }
++            },
+             None => match ratchet_tree {
+                 Some(ratchet_tree) => ratchet_tree,
+                 None => return Err(ExternalCommitBuilderError::MissingRatchetTree),
+diff --git a/openmls/src/group/mls_group/creation.rs b/openmls/src/group/mls_group/creation.rs
+index 2d8fbf27f..a8eec0fd0 100644
+--- a/openmls/src/group/mls_group/creation.rs
++++ b/openmls/src/group/mls_group/creation.rs
+@@ -285,7 +285,9 @@ impl ProcessedWelcome {
+         // this group. Note that this is not strictly necessary. But there's
+         // currently no other mechanism to enable the extension.
+         let ratchet_tree = match self.verifiable_group_info.extensions().ratchet_tree() {
+-            Some(extension) => extension.ratchet_tree().clone(),
++            Some(extension) => extension.ratchet_tree().map_err(|_| {
++                WelcomeError::GroupInfo(crate::messages::group_info::GroupInfoError::Malformed)
++            })?,
+             None => match ratchet_tree {
+                 Some(ratchet_tree) => ratchet_tree,
+                 None => return Err(WelcomeError::MissingRatchetTree),
+@@ -1528,7 +1530,9 @@ impl MlsGroup {
+         // Resolve the ratchet tree (from the GroupInfo extension or the
+         // argument) and verify the GroupInfo and tree.
+         let ratchet_tree = match verifiable_group_info.extensions().ratchet_tree() {
+-            Some(extension) => extension.ratchet_tree().clone(),
++            Some(extension) => extension.ratchet_tree().map_err(|_| {
++                Error::PublicGroupError(CreationFromExternalError::MalformedRatchetTree)
++            })?,
+             None => ratchet_tree.ok_or(Error::MissingRatchetTree)?,
+         };
+         let (public_group, group_info) = PublicGroup::from_ratchet_tree(
+@@ -1793,7 +1797,9 @@ impl VcExternalCommitJoinBuilder {
+         // Resolve the prior-epoch ratchet tree (from the GroupInfo extension
+         // or the builder) and rebuild the prior-epoch public group.
+         let ratchet_tree = match verifiable_group_info.extensions().ratchet_tree() {
+-            Some(extension) => extension.ratchet_tree().clone(),
++            Some(extension) => extension.ratchet_tree().map_err(|_| {
++                Error::PublicGroupError(CreationFromExternalError::MalformedRatchetTree)
++            })?,
+             None => ratchet_tree.ok_or(Error::MissingRatchetTree)?,
+         };
+         let (public_group, _group_info) = PublicGroup::from_ratchet_tree(
+diff --git a/openmls/src/group/mls_group/exporting.rs b/openmls/src/group/mls_group/exporting.rs
+index 42d8467c5..f980c34c8 100644
+--- a/openmls/src/group/mls_group/exporting.rs
++++ b/openmls/src/group/mls_group/exporting.rs
+@@ -291,10 +291,10 @@ impl MlsGroup {
+         additional_extensions: impl IntoIterator<Item = Extension>,
+     ) -> Result<MlsMessageOut, ExportGroupInfoError> {
+         let extensions = {
+-            let ratchet_tree_extension = || {
+-                Extension::RatchetTree(RatchetTreeExtension::new(
++            let ratchet_tree_extension = || -> Result<Extension, ExportGroupInfoError> {
++                Ok(Extension::RatchetTree(RatchetTreeExtension::new(
+                     self.public_group().export_ratchet_tree(),
+-                ))
++                )?))
+             };
+ 
+             let external_pub_extension = || -> Result<Extension, ExportGroupInfoError> {
+@@ -310,7 +310,7 @@ impl MlsGroup {
+             };
+ 
+             let mut extensions = if with_ratchet_tree {
+-                vec![ratchet_tree_extension(), external_pub_extension()?]
++                vec![ratchet_tree_extension()?, external_pub_extension()?]
+             } else {
+                 vec![external_pub_extension()?]
+             };
+diff --git a/openmls/src/group/public_group/errors.rs b/openmls/src/group/public_group/errors.rs
+index 00631ac49..2096181c2 100644
+--- a/openmls/src/group/public_group/errors.rs
++++ b/openmls/src/group/public_group/errors.rs
+@@ -52,6 +52,9 @@ pub enum CreationFromExternalError<StorageError> {
+     /// The ratchet tree contains duplcate signature keys
+     #[error("The ratchet tree contains duplcate signature keys")]
+     DuplicateSignatureKey,
++    /// The ratchet tree in the ratchet tree extension of the GroupInfo is malformed.
++    #[error("The ratchet tree in the ratchet tree extension is malformed.")]
++    MalformedRatchetTree,
+ }
+ 
+ /// Public group builder error.
+diff --git a/openmls/src/messages/group_info.rs b/openmls/src/messages/group_info.rs
+index 82033446c..6dcd8e5ef 100644
+--- a/openmls/src/messages/group_info.rs
++++ b/openmls/src/messages/group_info.rs
+@@ -84,6 +84,14 @@ impl VerifiableGroupInfo {
+             return Err(GroupInfoError::Malformed);
+         }
+ 
++        // The ratchet tree extension holds the encoded tree: check that it
++        // decodes, so that a malformed tree is rejected here.
++        if let Some(extension) = verifiable_group_info.extensions().ratchet_tree() {
++            extension
++                .ratchet_tree()
++                .map_err(|_| GroupInfoError::Malformed)?;
++        }
++
+         Ok(verifiable_group_info)
+     }
+ 
+diff --git a/openmls/src/treesync/tests_and_kats/kats/kat_treekem.rs b/openmls/src/treesync/tests_and_kats/kats/kat_treekem.rs
+index 8da5496fd..f754eb11c 100644
+--- a/openmls/src/treesync/tests_and_kats/kats/kat_treekem.rs
++++ b/openmls/src/treesync/tests_and_kats/kats/kat_treekem.rs
+@@ -92,7 +92,7 @@ pub fn run_test_vector(test: TreeKemTest, provider: &impl OpenMlsProvider) {
+         let ratchet_tree = RatchetTreeExtension::tls_deserialize_exact(test.ratchet_tree)
+             .unwrap()
+             .ratchet_tree()
+-            .clone()
++            .unwrap()
+             .into_verified(ciphersuite, provider.crypto(), group_id)
+             .unwrap();
+ 
+diff --git a/openmls/tests/book_code_discard_welcome.rs b/openmls/tests/book_code_discard_welcome.rs
+index d8a3cf83b..e7b87530c 100644
+--- a/openmls/tests/book_code_discard_welcome.rs
++++ b/openmls/tests/book_code_discard_welcome.rs
+@@ -129,7 +129,7 @@ fn not_join_group() {
+         .ratchet_tree()
+         .expect("No ratchet tree extension");
+     // The (unverified) ratchet tree itself can also be inspected
+-    let _ratchet_tree = ratchet_tree_extension.ratchet_tree();
++    let _ratchet_tree = ratchet_tree_extension.ratchet_tree().unwrap();
+     //ANCHOR_END: not_join_group_processed_welcome_inspect
+ 
+     //ANCHOR: not_join_group_staged_welcome

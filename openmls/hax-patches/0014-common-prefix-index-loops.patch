@@ -1,0 +1,68 @@
+    Aeneas limitation avoided: "Unimplemented: joining two different mutable loans
+    over a value containing borrows", in `treemath::common_direct_path` and
+    `treesync::diff::common_prefix`.
+
+    `for (x, y) in x_path.iter().zip(y_path.iter()) { if x == y { .. } else { break } }`:
+    at the exits of the loop (end of iteration / `break`), the `Zip<Iter, Iter>`
+    iterator is under two different mutable loans, and joining them requires
+    introducing regions for the shared borrows inside the slice iterators, which
+    Aeneas doesn't support.
+
+    This replaces the iterator loops with index-based `while` loops over
+    `0..min(x_path.len(), y_path.len())` that stop at the first mismatch: same
+    elements pushed, in the same order. Behaviour is unchanged (the indexing can't
+    panic since `i < len <= x_path.len(), y_path.len()`).
+
+
+diff --git a/openmls/src/binary_tree/array_representation/treemath.rs b/openmls/src/binary_tree/array_representation/treemath.rs
+index 502fd542a..3b7093aa3 100644
+--- a/openmls/src/binary_tree/array_representation/treemath.rs
++++ b/openmls/src/binary_tree/array_representation/treemath.rs
+@@ -435,12 +435,13 @@ pub(crate) fn common_direct_path(
+ 
+     let mut common_path = vec![];
+ 
+-    for (x, y) in x_path.iter().zip(y_path.iter()) {
+-        if x == y {
+-            common_path.push(*x);
+-        } else {
+-            break;
+-        }
++    // Index-based loop: Aeneas can't join the contexts at the exits of a loop
++    // over slice iterators (the iterators contain borrows).
++    let len = x_path.len().min(y_path.len());
++    let mut i = 0;
++    while i < len && x_path[i] == y_path[i] {
++        common_path.push(x_path[i]);
++        i += 1;
+     }
+ 
+     common_path.reverse();
+diff --git a/openmls/src/treesync/diff.rs b/openmls/src/treesync/diff.rs
+index fdaa75b38..cc1ecfdf5 100644
+--- a/openmls/src/treesync/diff.rs
++++ b/openmls/src/treesync/diff.rs
+@@ -1017,15 +1017,17 @@ where
+ /// function, which doesn't take the diff: Aeneas doesn't support joining the
+ /// contexts of a loop in the presence of shared loans whose value contains
+ /// borrows (here, of the `TreeSyncDiff<'_>`).
++///
++/// The loop is index-based: Aeneas can't join the contexts at the exits of a
++/// loop over slice iterators (the iterators contain borrows).
+ fn common_prefix(x_path: &[ParentNodeIndex], y_path: &[ParentNodeIndex]) -> Vec<ParentNodeIndex> {
+     let mut common_path = vec![];
+ 
+-    for (x, y) in x_path.iter().zip(y_path.iter()) {
+-        if x == y {
+-            common_path.push(*x);
+-        } else {
+-            break;
+-        }
++    let len = x_path.len().min(y_path.len());
++    let mut i = 0;
++    while i < len && x_path[i] == y_path[i] {
++        common_path.push(x_path[i]);
++        i += 1;
+     }
+ 
+     common_path

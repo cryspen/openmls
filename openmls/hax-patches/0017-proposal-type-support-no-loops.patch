@@ -1,0 +1,67 @@
+    Aeneas limitation avoided: borrows nested in the loop state ("Nested borrows
+    are not supported yet") and an early return in a loop
+    (PublicGroup::validate_proposal_type_support).
+
+    The first `for` loop iterates over `leaves` (a `Filter` over
+    `(LeafNodeIndex, &LeafNode)` whose closure borrows a `HashSet<&_>`) and
+    accumulates a `HashSet<&ProposalType>`; the second loop returns early.
+
+    Changes: the sets hold `ProposalType` (a `Copy` type) instead of
+    `&ProposalType`; the intersection uses `fold`; the support check uses `any`.
+    Same result (set intersection over the same leaves, same error on the first
+    unsupported proposal type; `any` short-circuits like the early return).
+
+
+diff --git a/openmls/src/group/public_group/validation.rs b/openmls/src/group/public_group/validation.rs
+index 3b9c634b4..a1e21d15f 100644
+--- a/openmls/src/group/public_group/validation.rs
++++ b/openmls/src/group/public_group/validation.rs
+@@ -159,26 +159,35 @@ impl PublicGroup {
+ 
+         // Initialize the capabilities intersection with the capabilities of the
+         // first leaf node.
+-        let mut capabilities_intersection = first_leaf
++        // hax/aeneas: the sets hold `ProposalType` values (`Copy`) rather than
++        // references, and the intersection is computed with `fold` rather
++        // than a `for` loop: the loop state would contain the `leaves`
++        // iterator, which holds nested borrows (not supported by aeneas in
++        // loops).
++        let first_leaf_capabilities = first_leaf
+             .capabilities()
+             .proposals()
+             .iter()
+-            .collect::<HashSet<_>>();
++            .copied()
++            .collect::<HashSet<ProposalType>>();
+         // Iterate over the remaining leaf nodes and intersect their capabilities
+-        for (_, leaf_node) in leaves {
+-            let leaf_capabilities_set = leaf_node.capabilities().proposals().iter().collect();
+-            capabilities_intersection = capabilities_intersection
+-                .intersection(&leaf_capabilities_set)
+-                .cloned()
+-                .collect();
+-        }
++        let capabilities_intersection =
++            leaves.fold(first_leaf_capabilities, |intersection, (_, leaf_node)| {
++                let leaf_capabilities_set: HashSet<ProposalType> =
++                    leaf_node.capabilities().proposals().iter().copied().collect();
++                intersection
++                    .intersection(&leaf_capabilities_set)
++                    .cloned()
++                    .collect()
++            });
+ 
+         // Check that the types of all non-default proposals are supported by all members
+-        for proposal in proposal_queue.queued_proposals() {
++        // hax/aeneas: `any` rather than a `for` loop with an early return.
++        if proposal_queue.queued_proposals().any(|proposal| {
+             let proposal_type = proposal.proposal().proposal_type();
+-            if !proposal_type.is_default() && !capabilities_intersection.contains(&proposal_type) {
+-                return Err(ProposalValidationError::UnsupportedProposalType);
+-            }
++            !proposal_type.is_default() && !capabilities_intersection.contains(&proposal_type)
++        }) {
++            return Err(ProposalValidationError::UnsupportedProposalType);
+         }
+         Ok(())
+     }

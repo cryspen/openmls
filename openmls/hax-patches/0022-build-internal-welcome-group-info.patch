@@ -1,0 +1,311 @@
+    Move the Welcome / exported GroupInfo construction of
+    `CommitBuilder<LoadedPsks>::build_internal` into the free function
+    `build_welcome_and_group_info` (and, inside it, the ratchet tree extension
+    `if` into `ratchet_tree_extension_list`). The symbolic state of
+    `build_internal` at that point is too large for aeneas to join the branches
+    of the block ("Could not match the contexts" at the `||` and `if`s), even
+    with its recoverable joins. The helper takes the same values by reference or
+    by move as the closures did: no behaviour change (same calls, same order).
+
+
+diff --git a/openmls/src/group/mls_group/commit_builder.rs b/openmls/src/group/mls_group/commit_builder.rs
+index d92d37669..37f0a79a5 100644
+--- a/openmls/src/group/mls_group/commit_builder.rs
++++ b/openmls/src/group/mls_group/commit_builder.rs
+@@ -1313,116 +1313,26 @@ impl<'a, G: BorrowMut<MlsGroup>> CommitBuilder<'a, LoadedPsks, G> {
+ 
+         diff.update_interim_transcript_hash(ciphersuite, crypto, confirmation_tag.clone())?;
+ 
+-        // If there are invitations, we need to build a welcome
+-        let needs_welcome = !apply_proposals_values.invitation_list.is_empty();
+-
+-        // We need a GroupInfo if we need to build a Welcome, or if
+-        // `create_group_info` is set to `true`. If not overridden, `create_group_info`
+-        // is set to the `use_ratchet_tree` flag in the group configuration.
+-        let needs_group_info = needs_welcome || create_group_info;
+-
+-        let (welcome_option, group_info) = if !needs_group_info {
+-            (None, None)
+-        } else {
+-            // Create the ratchet tree extension if necessary
+-            let mut extensions_list = vec![];
+-            if use_ratchet_tree_extension {
+-                extensions_list.push(Extension::RatchetTree(RatchetTreeExtension::new(
+-                    diff.export_ratchet_tree(),
+-                )));
+-            };
+-            // Append rest of extensions
+-            extensions_list.extend(other_extensions);
+-
+-            let mut extensions = Extensions::from_vec(extensions_list)?;
+-
+-            let welcome_option = needs_welcome
+-                .then(|| -> Result<_, CreateCommitError> {
+-                    let group_info_tbs = {
+-                        GroupInfoTBS::new(
+-                            diff.group_context().clone(),
+-                            extensions.clone(),
+-                            confirmation_tag.clone(),
+-                            own_leaf_index,
+-                        )?
+-                    };
+-                    // Sign to-be-signed group info. Joiners verify this against
+-                    // the own leaf node in the post-commit ratchet tree, so a
+-                    // rotated signature key has to be used here as well.
+-                    let group_info = match new_signer {
+-                        Some(new_signer) => group_info_tbs.sign(new_signer)?,
+-                        None => group_info_tbs.sign(old_signer)?,
+-                    };
+-
+-                    // Encrypt GroupInfo object
+-                    let (welcome_key, welcome_nonce) = welcome_secret
+-                        .derive_welcome_key_nonce(crypto, ciphersuite)
+-                        .map_err(LibraryError::unexpected_crypto_error)?;
+-                    let encrypted_group_info = welcome_key
+-                        .aead_seal(
+-                            crypto,
+-                            group_info
+-                                .tls_serialize_detached()
+-                                .map_err(LibraryError::missing_bound_check)?
+-                                .as_slice(),
+-                            &[],
+-                            &welcome_nonce,
+-                        )
+-                        .map_err(LibraryError::unexpected_crypto_error)?;
+-
+-                    // Create group secrets for later use, so we can afterwards consume the
+-                    // `joiner_secret`.
+-                    let encrypted_secrets = diff.encrypt_group_secrets(
+-                        &joiner_secret,
+-                        apply_proposals_values.invitation_list,
+-                        path_computation_result.plain_path.as_deref(),
+-                        &apply_proposals_values.presharedkeys,
+-                        &encrypted_group_info,
+-                        crypto,
+-                        own_leaf_index,
+-                    )?;
+-
+-                    // Create welcome message
+-                    let welcome =
+-                        Welcome::new(ciphersuite, encrypted_secrets, encrypted_group_info);
+-                    Ok(welcome)
+-                })
+-                .transpose()?;
+-
+-            // Create the GroupInfo for export if needed. In contrast to the Welcome, this
+-            // group info contains the external public key extension.
+-            let exported_group_info = create_group_info
+-                .then(|| -> Result<_, CreateCommitError> {
+-                    let external_pub = provisional_epoch_secrets
+-                        .external_secret()
+-                        .derive_external_keypair(crypto, ciphersuite)
+-                        .map_err(LibraryError::unexpected_crypto_error)?
+-                        .public;
+-
+-                    let external_pub_extension =
+-                        Extension::ExternalPub(ExternalPubExtension::new(external_pub.into()));
+-                    extensions.add(external_pub_extension)?;
+-                    let group_info_tbs = {
+-                        GroupInfoTBS::new(
+-                            diff.group_context().clone(),
+-                            extensions,
+-                            confirmation_tag.clone(),
+-                            own_leaf_index,
+-                        )?
+-                    };
+-                    // Sign to-be-signed group info. Like the Welcome's
+-                    // GroupInfo, this is verified against the post-commit
+-                    // ratchet tree, so a rotated signature key has to be used
+-                    // here as well.
+-                    match new_signer {
+-                        Some(new_signer) => Ok(group_info_tbs.sign(new_signer)?),
+-                        None => Ok(group_info_tbs.sign(old_signer)?),
+-                    }
+-                })
+-                .transpose()?;
+-
+-            (welcome_option, exported_group_info)
+-        };
++        // Build the Welcome (if there are invitations) and the exported
++        // GroupInfo (if requested).
++        let (welcome_option, group_info) = build_welcome_and_group_info(
++            crypto,
++            ciphersuite,
++            &diff,
++            own_leaf_index,
++            old_signer,
++            new_signer,
++            create_group_info,
++            use_ratchet_tree_extension,
++            other_extensions,
++            &confirmation_tag,
++            welcome_secret,
++            &provisional_epoch_secrets,
++            &joiner_secret,
++            apply_proposals_values.invitation_list,
++            path_computation_result.plain_path.as_deref(),
++            &apply_proposals_values.presharedkeys,
++        )?;
+ 
+         let (provisional_group_epoch_secrets, provisional_message_secrets) =
+             provisional_epoch_secrets.split_secrets(
+@@ -1940,6 +1850,159 @@ impl IntoIterator for CommitMessageBundle {
+     }
+ }
+ 
++/// Builds the Welcome (if there are invitations) and the exported GroupInfo
++/// (if `create_group_info` is set) of a commit. Part of
++/// `CommitBuilder::<LoadedPsks>::build_internal`.
++///
++/// hax/aeneas: split out of `build_internal`, whose symbolic state at this
++/// point is too large for aeneas to join the branches below ("Could not match
++/// the contexts").
++#[allow(clippy::too_many_arguments)]
++fn build_welcome_and_group_info<S: Signer>(
++    crypto: &impl OpenMlsCrypto,
++    ciphersuite: openmls_traits::types::Ciphersuite,
++    diff: &crate::group::public_group::diff::PublicGroupDiff<'_>,
++    own_leaf_index: LeafNodeIndex,
++    old_signer: &impl Signer,
++    new_signer: Option<&S>,
++    create_group_info: bool,
++    use_ratchet_tree_extension: bool,
++    other_extensions: Vec<Extension>,
++    confirmation_tag: &crate::messages::ConfirmationTag,
++    welcome_secret: crate::schedule::WelcomeSecret,
++    provisional_epoch_secrets: &crate::schedule::EpochSecrets,
++    joiner_secret: &JoinerSecret,
++    invitation_list: Vec<(LeafNodeIndex, AddProposal)>,
++    plain_path: Option<&[crate::treesync::node::parent_node::PlainUpdatePathNode]>,
++    presharedkeys: &[PreSharedKeyId],
++) -> Result<(Option<Welcome>, Option<GroupInfo>), CreateCommitError> {
++    // If there are invitations, we need to build a welcome
++    let needs_welcome = !invitation_list.is_empty();
++
++    // We need a GroupInfo if we need to build a Welcome, or if
++    // `create_group_info` is set to `true`. If not overridden, `create_group_info`
++    // is set to the `use_ratchet_tree` flag in the group configuration.
++    let needs_group_info = needs_welcome || create_group_info;
++
++    let result = if !needs_group_info {
++        (None, None)
++    } else {
++        // Create the ratchet tree extension if necessary
++        let mut extensions_list =
++            ratchet_tree_extension_list(&diff, use_ratchet_tree_extension);
++        // Append rest of extensions
++        extensions_list.extend(other_extensions);
++
++        let mut extensions = Extensions::from_vec(extensions_list)?;
++
++        let welcome_option = needs_welcome
++            .then(|| -> Result<_, CreateCommitError> {
++                let group_info_tbs = {
++                    GroupInfoTBS::new(
++                        diff.group_context().clone(),
++                        extensions.clone(),
++                        confirmation_tag.clone(),
++                        own_leaf_index,
++                    )?
++                };
++                // Sign to-be-signed group info. Joiners verify this against
++                // the own leaf node in the post-commit ratchet tree, so a
++                // rotated signature key has to be used here as well.
++                let group_info = match new_signer {
++                    Some(new_signer) => group_info_tbs.sign(new_signer)?,
++                    None => group_info_tbs.sign(old_signer)?,
++                };
++
++                // Encrypt GroupInfo object
++                let (welcome_key, welcome_nonce) = welcome_secret
++                    .derive_welcome_key_nonce(crypto, ciphersuite)
++                    .map_err(LibraryError::unexpected_crypto_error)?;
++                let encrypted_group_info = welcome_key
++                    .aead_seal(
++                        crypto,
++                        group_info
++                            .tls_serialize_detached()
++                            .map_err(LibraryError::missing_bound_check)?
++                            .as_slice(),
++                        &[],
++                        &welcome_nonce,
++                    )
++                    .map_err(LibraryError::unexpected_crypto_error)?;
++
++                // Create group secrets for later use, so we can afterwards consume the
++                // `joiner_secret`.
++                let encrypted_secrets = diff.encrypt_group_secrets(
++                    &joiner_secret,
++                    invitation_list,
++                    plain_path,
++                    presharedkeys,
++                    &encrypted_group_info,
++                    crypto,
++                    own_leaf_index,
++                )?;
++
++                // Create welcome message
++                let welcome =
++                    Welcome::new(ciphersuite, encrypted_secrets, encrypted_group_info);
++                Ok(welcome)
++            })
++            .transpose()?;
++
++        // Create the GroupInfo for export if needed. In contrast to the Welcome, this
++        // group info contains the external public key extension.
++        let exported_group_info = create_group_info
++            .then(|| -> Result<_, CreateCommitError> {
++                let external_pub = provisional_epoch_secrets
++                    .external_secret()
++                    .derive_external_keypair(crypto, ciphersuite)
++                    .map_err(LibraryError::unexpected_crypto_error)?
++                    .public;
++
++                let external_pub_extension =
++                    Extension::ExternalPub(ExternalPubExtension::new(external_pub.into()));
++                extensions.add(external_pub_extension)?;
++                let group_info_tbs = {
++                    GroupInfoTBS::new(
++                        diff.group_context().clone(),
++                        extensions,
++                        confirmation_tag.clone(),
++                        own_leaf_index,
++                    )?
++                };
++                // Sign to-be-signed group info. Like the Welcome's
++                // GroupInfo, this is verified against the post-commit
++                // ratchet tree, so a rotated signature key has to be used
++                // here as well.
++                match new_signer {
++                    Some(new_signer) => Ok(group_info_tbs.sign(new_signer)?),
++                    None => Ok(group_info_tbs.sign(old_signer)?),
++                }
++            })
++            .transpose()?;
++
++        (welcome_option, exported_group_info)
++    };
++    Ok(result)
++}
++
++/// The extension list of the GroupInfo built in `build_internal`, initialized
++/// with the ratchet tree extension if `use_ratchet_tree_extension` is set.
++///
++/// hax/aeneas: split out of `build_internal`, where aeneas could not join the
++/// two branches of the `if` (shared borrow of `diff` in a large context).
++fn ratchet_tree_extension_list(
++    diff: &crate::group::public_group::diff::PublicGroupDiff<'_>,
++    use_ratchet_tree_extension: bool,
++) -> Vec<Extension> {
++    let mut extensions_list = vec![];
++    if use_ratchet_tree_extension {
++        extensions_list.push(Extension::RatchetTree(RatchetTreeExtension::new(
++            diff.export_ratchet_tree(),
++        )));
++    };
++    extensions_list
++}
++
+ #[cfg(test)]
+ mod tests {
+     use crate::{

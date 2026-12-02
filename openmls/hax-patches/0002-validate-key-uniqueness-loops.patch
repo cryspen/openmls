@@ -1,0 +1,115 @@
+    Aeneas limitation avoided: "Returns inside of nested loops are not supported yet"
+    (PublicGroup::validate_key_uniqueness).
+
+    Charon reconstructs sequential loops containing early returns as nested loops
+    (the code following a loop is moved inside the branch of the loop which exits
+    it), and Aeneas only supports returns in loops which are not nested.
+
+    This moves the three uniqueness-checking loops (signature, encryption and init
+    keys) to private helper functions, called with `?` in the same order. The sets
+    are passed by (mutable) reference, so the behaviour is unchanged.
+
+
+diff --git a/openmls/src/group/public_group/validation.rs b/openmls/src/group/public_group/validation.rs
+index 810e0d4a3..d6d7e63f0 100644
+--- a/openmls/src/group/public_group/validation.rs
++++ b/openmls/src/group/public_group/validation.rs
+@@ -319,11 +319,7 @@ impl PublicGroup {
+         //  - https://validation.openmls.tech/#valn0305
+         //  - https://validation.openmls.tech/#valn0306
+         //  - https://validation.openmls.tech/#valn1207
+-        for signature_key in signature_keys {
+-            if !signature_key_set.insert(signature_key) {
+-                return Err(ProposalValidationError::DuplicateSignatureKey);
+-            }
+-        }
++        insert_unique_signature_keys(&mut signature_key_set, signature_keys)?;
+ 
+         // Validate uniqueness of encryption keys
+         //  - ValSem103
+@@ -333,26 +329,12 @@ impl PublicGroup {
+         //  - ValSem207
+         //  - https://validation.openmls.tech/#valn0112
+         //  - https://validation.openmls.tech/#valn1209
+-        for encryption_key in encryption_keys {
+-            if init_key_set.contains(&encryption_key) {
+-                return Err(ProposalValidationError::InitEncryptionKeyCollision);
+-            }
+-            if !encryption_key_set.insert(encryption_key) {
+-                return Err(ProposalValidationError::DuplicateEncryptionKey);
+-            }
+-        }
++        insert_unique_encryption_keys(&init_key_set, &mut encryption_key_set, encryption_keys)?;
+ 
+         // Validate uniqueness of init keys
+         //  - ValSem102
+         //  - ValSem104
+-        for init_key in init_keys {
+-            if encryption_key_set.contains(&init_key) {
+-                return Err(ProposalValidationError::InitEncryptionKeyCollision);
+-            }
+-            if !init_key_set.insert(init_key) {
+-                return Err(ProposalValidationError::DuplicateInitKey);
+-            }
+-        }
++        insert_unique_init_keys(&encryption_key_set, &mut init_key_set, init_keys)?;
+ 
+         Ok(())
+     }
+@@ -1021,3 +1003,56 @@ impl PublicGroup {
+         Ok(())
+     }
+ }
++
++// The loops of [`PublicGroup::validate_key_uniqueness`] are in separate
++// functions: Charon nests sequential loops containing early returns, and Aeneas
++// doesn't support returns inside nested loops.
++
++/// Insert the signature keys in `signature_key_set`, failing on duplicates.
++fn insert_unique_signature_keys(
++    signature_key_set: &mut HashSet<Vec<u8>>,
++    signature_keys: impl Iterator<Item = Vec<u8>>,
++) -> Result<(), ProposalValidationError> {
++    for signature_key in signature_keys {
++        if !signature_key_set.insert(signature_key) {
++            return Err(ProposalValidationError::DuplicateSignatureKey);
++        }
++    }
++    Ok(())
++}
++
++/// Insert the encryption keys in `encryption_key_set`, failing on duplicates
++/// and on collisions with `init_key_set`.
++fn insert_unique_encryption_keys(
++    init_key_set: &HashSet<Vec<u8>>,
++    encryption_key_set: &mut HashSet<Vec<u8>>,
++    encryption_keys: impl Iterator<Item = Vec<u8>>,
++) -> Result<(), ProposalValidationError> {
++    for encryption_key in encryption_keys {
++        if init_key_set.contains(&encryption_key) {
++            return Err(ProposalValidationError::InitEncryptionKeyCollision);
++        }
++        if !encryption_key_set.insert(encryption_key) {
++            return Err(ProposalValidationError::DuplicateEncryptionKey);
++        }
++    }
++    Ok(())
++}
++
++/// Insert the init keys in `init_key_set`, failing on duplicates and on
++/// collisions with `encryption_key_set`.
++fn insert_unique_init_keys(
++    encryption_key_set: &HashSet<Vec<u8>>,
++    init_key_set: &mut HashSet<Vec<u8>>,
++    init_keys: impl Iterator<Item = Vec<u8>>,
++) -> Result<(), ProposalValidationError> {
++    for init_key in init_keys {
++        if encryption_key_set.contains(&init_key) {
++            return Err(ProposalValidationError::InitEncryptionKeyCollision);
++        }
++        if !init_key_set.insert(init_key) {
++            return Err(ProposalValidationError::DuplicateInitKey);
++        }
++    }
++    Ok(())
++}

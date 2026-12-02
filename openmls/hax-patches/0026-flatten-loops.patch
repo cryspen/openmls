@@ -1,0 +1,149 @@
+    Replace `flatten` / `flat_map` by `filter_map` and loops in
+    `RatchetTree::nodes`, `RatchetTreeIn::nodes`, `validate_key_uniqueness`
+    (path node keys) and `StagedCommit::credentials_to_verify`. Same
+    behaviour and order.
+
+
+diff --git a/openmls/src/group/mls_group/staged_commit.rs b/openmls/src/group/mls_group/staged_commit.rs
+index 0cf856240..0318e3ca7 100644
+--- a/openmls/src/group/mls_group/staged_commit.rs
++++ b/openmls/src/group/mls_group/staged_commit.rs
+@@ -1098,49 +1098,34 @@ impl StagedCommit {
+ 
+     /// Returns the credentials that the caller needs to verify are valid.
+     pub fn credentials_to_verify(&self) -> impl Iterator<Item = &Credential> {
+-        let update_path_leaf_node_cred = if let Some(node) = self.update_path_leaf_node() {
+-            vec![node.credential()]
+-        } else {
+-            vec![]
+-        };
++        let mut credentials = Vec::new();
+ 
+-        update_path_leaf_node_cred
+-            .into_iter()
+-            .chain(
+-                self.queued_proposals()
+-                    .flat_map(|proposal: &QueuedProposal| match proposal.proposal() {
+-                        Proposal::Update(update_proposal) => {
+-                            vec![update_proposal.leaf_node().credential()].into_iter()
+-                        }
+-                        Proposal::Add(add_proposal) => {
+-                            vec![add_proposal.key_package().leaf_node().credential()].into_iter()
++        if let Some(node) = self.update_path_leaf_node() {
++            credentials.push(node.credential());
++        }
++
++        for proposal in self.queued_proposals() {
++            match proposal.proposal() {
++                Proposal::Update(update_proposal) => {
++                    credentials.push(update_proposal.leaf_node().credential());
++                }
++                Proposal::Add(add_proposal) => {
++                    credentials.push(add_proposal.key_package().leaf_node().credential());
++                }
++                Proposal::GroupContextExtensions(gce_proposal) => {
++                    for extension in gce_proposal.extensions().iter() {
++                        if let Extension::ExternalSenders(external_senders) = extension {
++                            for external_sender in external_senders.iter() {
++                                credentials.push(external_sender.credential());
++                            }
+                         }
+-                        Proposal::GroupContextExtensions(gce_proposal) => gce_proposal
+-                            .extensions()
+-                            .iter()
+-                            .flat_map(|extension| {
+-                                match extension {
+-                                    Extension::ExternalSenders(external_senders) => {
+-                                        external_senders
+-                                            .iter()
+-                                            .map(|external_sender| external_sender.credential())
+-                                            .collect()
+-                                    }
+-                                    _ => vec![],
+-                                }
+-                                .into_iter()
+-                            })
+-                            // TODO: ideally we wouldn't collect in between here, but the match arms
+-                            //       have to all return the same type. We solve this by having them all
+-                            //       be vec::IntoIter, but it would be nice if we just didn't have to
+-                            //       do this.
+-                            //       It might be possible to solve this by letting all match arms
+-                            //       evaluate to a dyn Iterator.
+-                            .collect::<Vec<_>>()
+-                            .into_iter(),
+-                        _ => vec![].into_iter(),
+-                    }),
+-            )
++                    }
++                }
++                _ => {}
++            }
++        }
++
++        credentials.into_iter()
+     }
+ 
+     /// Returns `true` if the member was removed through a proposal covered by this Commit message
+diff --git a/openmls/src/group/public_group/validation.rs b/openmls/src/group/public_group/validation.rs
+index 9253ba649..2593222e2 100644
+--- a/openmls/src/group/public_group/validation.rs
++++ b/openmls/src/group/public_group/validation.rs
+@@ -270,6 +270,16 @@ impl PublicGroup {
+             })
+             .chain(path_leaf_signature_key.map(|signature_key| signature_key.as_slice().to_vec()));
+ 
++        // Encryption keys of the parent nodes in the commit path
++        let path_node_keys: Vec<Vec<u8>> = match commit.and_then(|commit| commit.path.as_ref()) {
++            Some(path) => path
++                .nodes()
++                .iter()
++                .map(|node| node.encryption_key().as_slice().to_vec())
++                .collect(),
++            None => Vec::new(),
++        };
++
+         // Collect encryption keys from add proposals, update proposals, the
+         // commit leaf node and path keys
+         let encryption_keys = proposal_queue
+@@ -299,18 +309,7 @@ impl PublicGroup {
+                     .as_ref()
+                     .map(|path| path.leaf_node().encryption_key().as_slice().to_vec())
+             }))
+-            .chain(
+-                commit
+-                    .iter()
+-                    .filter_map(|commit| {
+-                        commit.path.as_ref().map(|path| {
+-                            path.nodes()
+-                                .iter()
+-                                .map(|node| node.encryption_key().as_slice().to_vec())
+-                        })
+-                    })
+-                    .flatten(),
+-            );
++            .chain(path_node_keys);
+ 
+         // Collect init keys from add proposals
+         let init_keys = proposal_queue.add_proposals().map(|add_proposal| {
+diff --git a/openmls/src/treesync/mod.rs b/openmls/src/treesync/mod.rs
+index c27cc3970..715625da5 100644
+--- a/openmls/src/treesync/mod.rs
++++ b/openmls/src/treesync/mod.rs
+@@ -223,7 +223,7 @@ impl RatchetTree {
+ 
+     /// Returns an iterator over all nodes in the ratchet tree.
+     pub fn nodes(&self) -> impl Iterator<Item = &Node> {
+-        self.0.iter().flatten()
++        self.0.iter().filter_map(|n| n.as_ref())
+     }
+ 
+     /// Returns an iterator over all leaf nodes in the ratchet tree.
+@@ -273,7 +273,7 @@ impl RatchetTreeIn {
+ 
+     /// Returns an iterator over all nodes in the ratchet tree.
+     pub fn nodes(&self) -> impl Iterator<Item = &NodeIn> {
+-        self.0.iter().flatten()
++        self.0.iter().filter_map(|n| n.as_ref())
+     }
+ 
+     /// Returns an iterator over all leaf nodes in the ratchet tree.

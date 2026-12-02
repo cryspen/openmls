@@ -1,0 +1,62 @@
+    Aeneas limitation avoided: "Returns inside of nested loops are not supported yet"
+    (TreeSync::from_ratchet_tree).
+
+    The function has two sequential loops with early returns (malformed tree).
+    Charon nests the second loop inside the exit branch of the first one, and
+    Aeneas only supports returns in loops which are not nested.
+
+    This moves the second loop (checking that the unmerged leaves point into the
+    tree) to a private helper `TreeSync::check_unmerged_leaves`, called with `?` at
+    the same place. Behaviour is unchanged.
+
+
+diff --git a/openmls/src/treesync/mod.rs b/openmls/src/treesync/mod.rs
+index c757a5359..9aa37fb3a 100644
+--- a/openmls/src/treesync/mod.rs
++++ b/openmls/src/treesync/mod.rs
+@@ -568,6 +568,28 @@ impl TreeSync {
+     /// A helper function that generates a [`TreeSync`] instance from the given
+     /// slice of nodes. It verifies that the provided encryption key is present
+     /// in the tree and that the invariants documented in [`TreeSync`] hold.
++    /// Check that the unmerged leaves of the parent nodes point into a tree
++    /// with `leaf_count` leaves.
++    ///
++    /// This is a separate function because Charon nests sequential loops
++    /// containing early returns, and Aeneas doesn't support returns inside
++    /// nested loops.
++    fn check_unmerged_leaves(
++        parent_nodes: &[TreeSyncParentNode],
++        leaf_count: u32,
++    ) -> Result<(), TreeSyncFromNodesError> {
++        for parent in parent_nodes.iter() {
++            if let Some(parent_node) = parent.node() {
++                if let Some(last_unmerged_leaf_index) = parent_node.unmerged_leaves().last() {
++                    if last_unmerged_leaf_index.u32() >= leaf_count {
++                        return Err(TreeSyncFromNodesError::from(PublicTreeError::MalformedTree));
++                    }
++                }
++            }
++        }
++        Ok(())
++    }
++
+     pub(crate) fn from_ratchet_tree(
+         crypto: &impl OpenMlsCrypto,
+         ciphersuite: Ciphersuite,
+@@ -610,15 +632,7 @@ impl TreeSync {
+ 
+         // Unmerged leaves must point into the tree
+         let leaf_count = leaf_nodes.len() as u32;
+-        for parent in parent_nodes.iter() {
+-            if let Some(parent_node) = parent.node() {
+-                if let Some(last_unmerged_leaf_index) = parent_node.unmerged_leaves().last() {
+-                    if last_unmerged_leaf_index.u32() >= leaf_count {
+-                        return Err(TreeSyncFromNodesError::from(PublicTreeError::MalformedTree));
+-                    }
+-                }
+-            }
+-        }
++        Self::check_unmerged_leaves(&parent_nodes, leaf_count)?;
+ 
+         let tree = MlsBinaryTree::from_components(leaf_nodes, parent_nodes)
+             .map_err(|_| PublicTreeError::MalformedTree)?;

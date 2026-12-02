@@ -1,0 +1,32 @@
+    Aeneas limitation avoided: "Can't end abstraction N as it is set as
+    non-endable" (closure of SecretTree::ratchet_mut).
+
+    `.and_then(|r| r.as_mut())` uses a closure returning a mutable borrow derived
+    from its (mutable borrow) argument. Charon drops the outlives constraint between
+    the regions of the argument and the output of the closure's `call_once`, so
+    Aeneas can't synthesize its backward function.
+
+    This replaces the closure with an equivalent `match` on the result of
+    `get_mut`: `Some(Some(r))` gives `Ok(r)`, the other cases (index out of bounds,
+    or no ratchet) give `Err(SecretTreeError::IndexOutOfBounds)`, as before.
+
+
+diff --git a/openmls/src/tree/secret_tree.rs b/openmls/src/tree/secret_tree.rs
+index 3de1bbf18..4bdee3a8a 100644
+--- a/openmls/src/tree/secret_tree.rs
++++ b/openmls/src/tree/secret_tree.rs
+@@ -548,10 +548,10 @@ impl SecretTree {
+             SecretType::HandshakeSecret => &mut self.handshake_sender_ratchets,
+             SecretType::ApplicationSecret => &mut self.application_sender_ratchets,
+         };
+-        sender_ratchets
+-            .get_mut(index.usize())
+-            .and_then(|r| r.as_mut())
+-            .ok_or(SecretTreeError::IndexOutOfBounds)
++        match sender_ratchets.get_mut(index.usize()) {
++            Some(Some(r)) => Ok(r),
++            _ => Err(SecretTreeError::IndexOutOfBounds),
++        }
+     }
+ 
+     /// Returns an optional reference to a specific SenderRatchet

@@ -1,0 +1,58 @@
+    Aeneas limitation avoided: "Internal error", then "Could not compute a loop
+    fixed point" in `TreeSyncDiff::set_parent_hashes`, the loop over
+    `path.iter_mut().rev().zip(copath_tree_hashes.rev())` where
+    `copath_tree_hashes` lazily maps `filtered_copath.into_iter()` with a closure
+    borrowing `self`, `crypto` (a closure with 6 region parameters in the
+    iterator state).
+
+    The patch replaces it with a reverse index loop
+    (`let mut i = path.len(); while i > 0 { i -= 1; ... }`) which, at each step,
+    computes `self.compute_tree_hash(.., filtered_copath[i], &HashSet::new())`
+    then sets/computes the parent hash of `path[i].1`. Behaviour is unchanged:
+    - `filtered_copath.len() == path.len()` is checked just before (early
+      `PathLengthMismatch` return), so the zip visited exactly the pairs
+      `(path[i], filtered_copath[i])` for `i = len-1 .. 0`, and indexing can't
+      panic;
+    - `Zip::next` advanced `path` first, then the mapped copath iterator, i.e.
+      the tree hash of `filtered_copath[i]` was computed (lazily) right before
+      `set_parent_hash` / `compute_parent_hash` of `path[i]`: same crypto calls in
+      the same order, same first error (`original_sibling_tree_hash?` then
+      `compute_parent_hash(..)?`), same final `previous_parent_hash`.
+
+
+diff --git a/openmls/src/treesync/diff.rs b/openmls/src/treesync/diff.rs
+index 9f67333b8..fdfd7560d 100644
+--- a/openmls/src/treesync/diff.rs
++++ b/openmls/src/treesync/diff.rs
+@@ -530,17 +530,21 @@ impl TreeSyncDiff<'_> {
+             return Err(ApplyUpdatePathError::PathLengthMismatch);
+         }
+ 
+-        // For every copath node, compute the tree hash.
+-        let copath_tree_hashes = filtered_copath.into_iter().map(|node_index| {
+-            self.compute_tree_hash(crypto, ciphersuite, node_index, &HashSet::new())
+-        });
+-
+-        // We go through the nodes in the direct path in reverse order and get
+-        // the corresponding tree hash for each copath node.
++        // We go through the nodes in the direct path in reverse order and
++        // compute the tree hash of the corresponding copath node.
++        //
++        // (An index loop rather than zipping `path.iter_mut().rev()` with the
++        // lazily mapped copath tree hashes: Aeneas can't compute the loop
++        // fixed point over the zipped iterators, whose closure borrows `self`.
++        // The tree hashes are computed at the same time, in the same order.)
+         let mut previous_parent_hash = vec![];
+-        for ((_, path_node), original_sibling_tree_hash) in
+-            path.iter_mut().rev().zip(copath_tree_hashes.rev())
+-        {
++        let mut i = path.len();
++        while i > 0 {
++            i -= 1;
++            // For every copath node, compute the tree hash.
++            let original_sibling_tree_hash =
++                self.compute_tree_hash(crypto, ciphersuite, filtered_copath[i], &HashSet::new());
++            let path_node = &mut path[i].1;
+             path_node.set_parent_hash(previous_parent_hash);
+             let parent_hash =
+                 path_node.compute_parent_hash(crypto, ciphersuite, &original_sibling_tree_hash?)?;

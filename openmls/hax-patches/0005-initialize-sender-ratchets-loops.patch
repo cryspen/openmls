@@ -1,0 +1,53 @@
+    Aeneas limitation avoided: "Breaks to outer loops are not supported yet"
+    (SecretTree::initialize_sender_ratchets).
+
+    The function has two sequential loops containing `?`. Charon nests the second
+    loop inside the exit branch of the first one, and compiles its `?` to a break
+    to the outer loop, which Aeneas doesn't support.
+
+    This moves the second loop (deriving the secrets down the empty nodes) to a
+    private helper `SecretTree::derive_down_nodes`, called with `?` at the same
+    place. Behaviour is unchanged.
+
+
+diff --git a/openmls/src/tree/secret_tree.rs b/openmls/src/tree/secret_tree.rs
+index 643518555..3de1bbf18 100644
+--- a/openmls/src/tree/secret_tree.rs
++++ b/openmls/src/tree/secret_tree.rs
+@@ -298,10 +298,7 @@ impl SecretTree {
+             empty_nodes.reverse();
+ 
+             // Derive the secrets down all the way to the leaf node
+-            for n in empty_nodes {
+-                log::trace!("Derive down for parent node {n:?}.");
+-                self.derive_down(ciphersuite, crypto, n)?;
+-            }
++            self.derive_down_nodes(ciphersuite, crypto, empty_nodes)?;
+         }
+ 
+         // Calculate node secret and initialize SenderRatchets
+@@ -575,6 +572,24 @@ impl SecretTree {
+ 
+     /// Derives the secrets for the child nodes in a SecretTree and blanks the
+     /// parent node.
++    /// Derive the secrets down the given parent nodes, in this order.
++    ///
++    /// This is a separate function because Charon nests sequential loops
++    /// containing early returns, and Aeneas doesn't support breaks to outer
++    /// loops (this loop's `?` was compiled to one).
++    fn derive_down_nodes(
++        &mut self,
++        ciphersuite: Ciphersuite,
++        crypto: &impl OpenMlsCrypto,
++        nodes: Vec<ParentNodeIndex>,
++    ) -> Result<(), SecretTreeError> {
++        for n in nodes {
++            log::trace!("Derive down for parent node {n:?}.");
++            self.derive_down(ciphersuite, crypto, n)?;
++        }
++        Ok(())
++    }
++
+     fn derive_down(
+         &mut self,
+         ciphersuite: Ciphersuite,
