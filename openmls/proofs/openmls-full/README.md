@@ -21,7 +21,15 @@ on the openmls test vectors.
 The model is the basis for proofs about openmls (panic freedom, functional
 properties): a proof about a Lean definition is a proof about the Rust
 function it was extracted from, up to the trust in the toolchain and the
-models of the dependencies listed below. This directory contains no proofs.
+models of the dependencies listed below.
+
+- **Proofs.** `Verification/` proves the hax contracts written in the Rust
+  sources (`#[cfg_attr(hax, hax_lib::requires/ensures(...))]`, invisible to
+  normal builds): the tree math of `binary_tree/array_representation/`, and
+  `PublicGroup::validate_commit`: panic freedom of everything it calls, and
+  that an accepted commit passed the checks that only depend on the message
+  and the group's epoch. See `Verification/README.md` and
+  [Verification](#verification).
 
 Nothing here changes how openmls builds or behaves: the hax configuration is
 in the workspace `hax.toml`, and the source rewrites that the extraction
@@ -41,6 +49,8 @@ needs are patches applied by hax to a copy of the workspace (see
 | `dep-patches/` | patches to the TlsCodec and TraitsCodec Lean packages that make them executable (and adapt TlsCodec's proofs) |
 | `scripts/` | setup, regeneration of the generated files, coverage report (`scripts/README.md`) |
 | `Harness/` | the test-vector harness (`Harness/README.md`) |
+| `Verification/` | the proofs (`Verification/README.md`), linked into `lean/` by `setup.sh` |
+| `comparator.json` | the `lake comparator` configuration that checks the proofs, copied into `lean/` |
 
 `Assumptions/`:
 
@@ -63,12 +73,11 @@ needs are patches applied by hax to a copy of the workspace (see
   models.
 
 Besides `Types.lean` and `Funs.lean`, aeneas writes `Extraction/Specs.lean`
-(an empty `Lawful` structure per openmls trait: the place for trait-level
-contracts, of which this branch has none) and `Extraction/ProofObligations.lean`
-(the corresponding obligations, unproved); hax seeds
-`Verification/ProofObligations.lean` for hand-written proofs. They are part of
-the hax output, not of this directory; `lake build` builds `Specs.lean`, not
-the obligations.
+(the hax contracts as Lean specs, and an empty `Lawful` structure per openmls
+trait: the place for trait-level contracts, of which there are none) and
+`Extraction/ProofObligations.lean` (the corresponding obligations, unproved,
+the challenge of `lake comparator`). They are part of the hax output, not of
+this directory.
 
 ## Toolchain
 
@@ -138,7 +147,7 @@ those packages.
        cd openmls/proofs/openmls-full/lean
        lake exe cache get                # dependencies and the mathlib cache
        ../scripts/patch-deps.sh
-       lake build                        # the extracted code
+       lake build                        # the extracted code and the proofs
        lake build Harness
 
 4. Run the test vectors (builds the FFI crypto provider on first use, which
@@ -149,6 +158,8 @@ those packages.
 5. Coverage table:
 
        ../scripts/coverage.py
+
+6. Check the proofs (see [Verification](#verification)).
 
 ## Coverage
 
@@ -230,6 +241,31 @@ differences, both documented in `openmls/hax-patches/README.md`:
 
 The patches are not meant to be merged into openmls; they should disappear as
 aeneas lifts these limitations.
+
+## Verification
+
+The proofs in `Verification/` are checked by `lake build` and, against the
+generated statements, by the scripts of `scripts/` and `lake comparator`
+(from `lean/`, after the steps above):
+
+    cd ..
+    python3 scripts/check_statements.py      # the proofs state the generated obligations
+    python3 scripts/gen_pf_statements.py     # regenerate Extraction/PanicFreedom.lean
+    python3 scripts/check_pf_statements.py   # panic-freedom lemmas state the generated statements
+    python3 scripts/axiom_gate.py            # axioms of the top theorems vs scripts/axiom_allowlist.txt
+    cd lean && lake comparator
+
+`lake comparator` (built into Lean) checks, for each theorem of
+`comparator.json`, that the proof (`OpenmlsFull.Verification.ProofObligations`)
+states exactly the obligation of the challenge (the generated
+`Extraction/ProofObligations.lean`, to which `setup.sh` adds the import of
+`Assumptions/TrustBase.lean`), uses only the listed axioms, and replays the
+proof in the kernel. It runs the build in a `bwrap` sandbox; where nested user
+namespaces are unavailable (containers), `lake comparator
+--inadvisably-no-sandbox` runs without it.
+
+What the proofs assume beyond the extracted code (the trust base) is in
+`Assumptions/TrustBase.lean` and summarized in `Verification/README.md`.
 
 ## Limitations and trust
 

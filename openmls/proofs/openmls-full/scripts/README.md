@@ -7,9 +7,12 @@ only.
 ## After every extraction
 
 - `setup.sh`: turns `../lean/` into the Lean project (idempotent). It installs
-  `../lakefile.toml`, links `../Assumptions` and `../Harness` into it, runs the
-  two post-processing scripts below on `Funs.lean` and regenerates
-  `../Assumptions/FunsExternal.lean`.
+  `../lakefile.toml`, links `../Assumptions`, `../Verification` and `../Harness`
+  into it, runs the two post-processing scripts below on `Funs.lean`,
+  regenerates `../Assumptions/FunsExternal.lean`, and prepares `lake
+  comparator`: it installs `../comparator.json` and adds the import of
+  `Assumptions/TrustBase.lean` to the challenge,
+  `Extraction/ProofObligations.lean` (`../README.md`, "Verification").
 - `fix_size_of.py`: replaces `core.mem.size_of <primitive type>` in the
   extracted code by its value (64-bit target). `size_of` is an opaque
   constant in the core models (types are erased at runtime, so it has no

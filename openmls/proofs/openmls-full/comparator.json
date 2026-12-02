@@ -1,0 +1,43 @@
+{
+  "challenge_module": "OpenmlsFull.Extraction.ProofObligations",
+  "solution_module": "OpenmlsFull.Verification.ProofObligations",
+  "theorem_names": [
+    "openmls.binary_tree.array_representation.tree.ABinaryTree.leaf_by_index.spec.proof",
+    "openmls.binary_tree.array_representation.tree.ABinaryTree.new.spec.proof",
+    "openmls.binary_tree.array_representation.tree.ABinaryTree.tree_size.spec.proof",
+    "openmls.binary_tree.array_representation.treemath.LeafNodeIndex.from_tree_index.spec.proof",
+    "openmls.binary_tree.array_representation.treemath.LeafNodeIndex.to_tree_index.spec.proof",
+    "openmls.binary_tree.array_representation.treemath.ParentNodeIndex.from_tree_index.spec.proof",
+    "openmls.binary_tree.array_representation.treemath.ParentNodeIndex.to_tree_index.spec.proof",
+    "openmls.binary_tree.array_representation.treemath.TreeNodeIndex.new.spec.proof",
+    "openmls.binary_tree.array_representation.treemath.TreeNodeIndex.u32.spec.proof",
+    "openmls.binary_tree.array_representation.treemath.TreeSize.dec.spec.proof",
+    "openmls.binary_tree.array_representation.treemath.TreeSize.inc.spec.proof",
+    "openmls.binary_tree.array_representation.treemath.TreeSize.leaf_is_left.spec.proof",
+    "openmls.binary_tree.array_representation.treemath.TreeSize.new.spec.proof",
+    "openmls.binary_tree.array_representation.treemath.common_direct_path.spec.proof",
+    "openmls.binary_tree.array_representation.treemath.direct_path.spec.proof",
+    "openmls.binary_tree.array_representation.treemath.is_node_in_tree.spec.proof",
+    "openmls.binary_tree.array_representation.treemath.left.spec.proof",
+    "openmls.binary_tree.array_representation.treemath.level.spec.proof",
+    "openmls.binary_tree.array_representation.treemath.log2.spec.proof",
+    "openmls.binary_tree.array_representation.treemath.lowest_common_ancestor.spec.proof",
+    "openmls.binary_tree.array_representation.treemath.parent.spec.proof",
+    "openmls.binary_tree.array_representation.treemath.right.spec.proof",
+    "openmls.binary_tree.array_representation.treemath.root.spec.proof",
+    "openmls.binary_tree.array_representation.treemath.sibling.spec.proof",
+    "openmls.group.public_group.staged_commit.PublicGroup.validate_commit.spec.proof"
+  ],
+  "permitted_axioms": [
+    "propext",
+    "Quot.sound",
+    "Classical.choice",
+    "openmls.KeyPackage.clone_ok",
+    "openmls.LeafNode.clone_ok",
+    "openmls.Vec.u8_cmp_lex",
+    "openmls.log.Metadata",
+    "openmls.log.Record",
+    "openmls.openmls_traits.types.ExporterSecret",
+    "openmls.std.hash.random.DefaultHasher"
+  ]
+}
