@@ -1,0 +1,654 @@
+{
+  "functions": [
+    {
+      "rust_pattern": "core::clone::Clone::clone_from",
+      "extract_name": "core.clone.Clone.clone_from.default",
+      "keep_trait_clauses": [
+        true
+      ],
+      "has_default": false
+    },
+    {
+      "rust_pattern": "core::cmp::PartialEq::ne",
+      "extract_name": "core.cmp.PartialEq.ne.default",
+      "keep_trait_clauses": [
+        true
+      ],
+      "has_default": false
+    },
+    {
+      "rust_pattern": "core::cmp::PartialOrd::lt",
+      "extract_name": "core.cmp.PartialOrd.lt.default",
+      "keep_trait_clauses": [
+        true
+      ],
+      "has_default": false
+    },
+    {
+      "rust_pattern": "core::cmp::PartialOrd::le",
+      "extract_name": "core.cmp.PartialOrd.le.default",
+      "keep_trait_clauses": [
+        true
+      ],
+      "has_default": false
+    },
+    {
+      "rust_pattern": "core::cmp::PartialOrd::gt",
+      "extract_name": "core.cmp.PartialOrd.gt.default",
+      "keep_trait_clauses": [
+        true
+      ],
+      "has_default": false
+    },
+    {
+      "rust_pattern": "core::cmp::PartialOrd::ge",
+      "extract_name": "core.cmp.PartialOrd.ge.default",
+      "keep_trait_clauses": [
+        true
+      ],
+      "has_default": false
+    },
+    {
+      "rust_pattern": "tls_codec::Deserialize::tls_deserialize_exact",
+      "extract_name": "tls_codec.Deserialize.tls_deserialize_exact.default",
+      "keep_trait_clauses": [
+        true,
+        true
+      ],
+      "has_default": false
+    },
+    {
+      "rust_pattern": "tls_codec::DeserializeBytes::tls_deserialize_exact_bytes",
+      "extract_name": "tls_codec.DeserializeBytes.tls_deserialize_exact_bytes.default",
+      "keep_trait_clauses": [
+        true
+      ],
+      "has_default": false
+    },
+    {
+      "rust_pattern": "tls_codec::Serialize::tls_serialize_detached",
+      "extract_name": "tls_codec.Serialize.tls_serialize_detached.default",
+      "keep_trait_clauses": [
+        true
+      ],
+      "has_default": false
+    },
+    {
+      "rust_pattern": "tls_codec::spec::io::DecodersAgree::decoders_agree",
+      "extract_name": "tls_codec.spec.io.DecodersAgree.decoders_agree.default",
+      "keep_trait_clauses": [
+        false,
+        true
+      ],
+      "has_default": false
+    },
+    {
+      "rust_pattern": "tls_codec::spec::io::DecodersAgree::bytes_prefix_only",
+      "extract_name": "tls_codec.spec.io.DecodersAgree.bytes_prefix_only.default",
+      "keep_trait_clauses": [
+        false
+      ],
+      "has_default": false
+    },
+    {
+      "rust_pattern": "tls_codec::spec::io::NonEmptyStd::nonempty_std",
+      "extract_name": "tls_codec.spec.io.NonEmptyStd.nonempty_std.default",
+      "keep_trait_clauses": [
+        false
+      ],
+      "has_default": false
+    },
+    {
+      "rust_pattern": "tls_codec::spec::io::RoundTripMixed::round_trip_mixed",
+      "extract_name": "tls_codec.spec.io.RoundTripMixed.round_trip_mixed.default",
+      "keep_trait_clauses": [
+        false
+      ],
+      "has_default": false
+    },
+    {
+      "rust_pattern": "tls_codec::spec::io::RoundTripStd::round_trip_std",
+      "extract_name": "tls_codec.spec.io.RoundTripStd.round_trip_std.default",
+      "keep_trait_clauses": [
+        false,
+        true
+      ],
+      "has_default": false
+    },
+    {
+      "rust_pattern": "tls_codec::spec::io::RoundTripStd::round_trip_exact",
+      "extract_name": "tls_codec.spec.io.RoundTripStd.round_trip_exact.default",
+      "keep_trait_clauses": [
+        false
+      ],
+      "has_default": false
+    }
+  ],
+  "trait_decls": [
+    {
+      "rust_pattern": "core::clone::Clone",
+      "extract_name": "core.clone.Clone"
+    },
+    {
+      "rust_pattern": "core::cmp::Eq",
+      "extract_name": "core.cmp.Eq"
+    },
+    {
+      "rust_pattern": "core::cmp::Ord",
+      "extract_name": "core.cmp.Ord"
+    },
+    {
+      "rust_pattern": "core::cmp::PartialEq",
+      "extract_name": "core.cmp.PartialEq"
+    },
+    {
+      "rust_pattern": "core::cmp::PartialOrd",
+      "extract_name": "core.cmp.PartialOrd"
+    },
+    {
+      "rust_pattern": "core::convert::AsRef",
+      "extract_name": "core.convert.AsRef"
+    },
+    {
+      "rust_pattern": "core::convert::From",
+      "extract_name": "core.convert.From"
+    },
+    {
+      "rust_pattern": "core::convert::TryFrom",
+      "extract_name": "core.convert.TryFrom"
+    },
+    {
+      "rust_pattern": "core::default::Default",
+      "extract_name": "core.default.Default"
+    },
+    {
+      "rust_pattern": "core::error::Error",
+      "extract_name": "core.error.Error"
+    },
+    {
+      "rust_pattern": "core::fmt::Debug",
+      "extract_name": "core.fmt.Debug"
+    },
+    {
+      "rust_pattern": "core::fmt::Display",
+      "extract_name": "core.fmt.Display"
+    },
+    {
+      "rust_pattern": "core::hash::Hash",
+      "extract_name": "core.hash.Hash"
+    },
+    {
+      "rust_pattern": "core::iter::traits::collect::Extend",
+      "extract_name": "core.iter.traits.collect.Extend"
+    },
+    {
+      "rust_pattern": "core::iter::traits::collect::FromIterator",
+      "extract_name": "core.iter.traits.collect.FromIterator"
+    },
+    {
+      "rust_pattern": "core::iter::traits::collect::IntoIterator",
+      "extract_name": "core.iter.traits.collect.IntoIterator"
+    },
+    {
+      "rust_pattern": "core::iter::traits::iterator::Iterator",
+      "extract_name": "core.iter.traits.iterator.Iterator"
+    },
+    {
+      "rust_pattern": "core::marker::Copy",
+      "extract_name": "core.marker.Copy"
+    },
+    {
+      "rust_pattern": "core::marker::StructuralPartialEq",
+      "extract_name": "core.marker.StructuralPartialEq"
+    },
+    {
+      "rust_pattern": "core::ops::function::Fn",
+      "extract_name": "core.ops.function.Fn"
+    },
+    {
+      "rust_pattern": "core::ops::function::FnMut",
+      "extract_name": "core.ops.function.FnMut"
+    },
+    {
+      "rust_pattern": "core::ops::function::FnOnce",
+      "extract_name": "core.ops.function.FnOnce"
+    },
+    {
+      "rust_pattern": "serde_core::de::Deserialize",
+      "extract_name": "serde_core.de.Deserialize"
+    },
+    {
+      "rust_pattern": "serde_core::ser::Serialize",
+      "extract_name": "serde_core.ser.Serialize"
+    },
+    {
+      "rust_pattern": "tls_codec::Deserialize",
+      "extract_name": "tls_codec.Deserialize"
+    },
+    {
+      "rust_pattern": "tls_codec::DeserializeBytes",
+      "extract_name": "tls_codec.DeserializeBytes"
+    },
+    {
+      "rust_pattern": "tls_codec::Serialize",
+      "extract_name": "tls_codec.Serialize"
+    },
+    {
+      "rust_pattern": "tls_codec::Size",
+      "extract_name": "tls_codec.Size"
+    },
+    {
+      "rust_pattern": "tls_codec::spec::io::DecodersAgree",
+      "extract_name": "tls_codec.spec.io.DecodersAgree"
+    },
+    {
+      "rust_pattern": "tls_codec::spec::io::NonEmptyStd",
+      "extract_name": "tls_codec.spec.io.NonEmptyStd"
+    },
+    {
+      "rust_pattern": "tls_codec::spec::io::RoundTripMixed",
+      "extract_name": "tls_codec.spec.io.RoundTripMixed"
+    },
+    {
+      "rust_pattern": "tls_codec::spec::io::RoundTripStd",
+      "extract_name": "tls_codec.spec.io.RoundTripStd"
+    },
+    {
+      "rust_pattern": "zeroize::ZeroizeOnDrop",
+      "extract_name": "zeroize.ZeroizeOnDrop"
+    }
+  ],
+  "trait_items": [
+    {
+      "trait": "core::clone::Clone",
+      "kind": "method",
+      "rust": "clone",
+      "extract": "clone",
+      "has_default": false
+    },
+    {
+      "trait": "core::clone::Clone",
+      "kind": "method",
+      "rust": "clone_from",
+      "extract": "clone_from",
+      "has_default": false
+    },
+    {
+      "trait": "core::cmp::Eq",
+      "kind": "parent_clause",
+      "pos": 0,
+      "extract": "PartialEqInst"
+    },
+    {
+      "trait": "core::cmp::Ord",
+      "kind": "parent_clause",
+      "pos": 0,
+      "extract": "EqInst"
+    },
+    {
+      "trait": "core::cmp::Ord",
+      "kind": "parent_clause",
+      "pos": 1,
+      "extract": "PartialOrdInst"
+    },
+    {
+      "trait": "core::cmp::Ord",
+      "kind": "method",
+      "rust": "cmp",
+      "extract": "cmp",
+      "has_default": false
+    },
+    {
+      "trait": "core::cmp::PartialEq",
+      "kind": "method",
+      "rust": "eq",
+      "extract": "eq",
+      "has_default": false
+    },
+    {
+      "trait": "core::cmp::PartialEq",
+      "kind": "method",
+      "rust": "ne",
+      "extract": "ne",
+      "has_default": false
+    },
+    {
+      "trait": "core::cmp::PartialOrd",
+      "kind": "parent_clause",
+      "pos": 0,
+      "extract": "PartialEqInst"
+    },
+    {
+      "trait": "core::cmp::PartialOrd",
+      "kind": "method",
+      "rust": "partial_cmp",
+      "extract": "partial_cmp",
+      "has_default": false
+    },
+    {
+      "trait": "core::cmp::PartialOrd",
+      "kind": "method",
+      "rust": "lt",
+      "extract": "lt",
+      "has_default": false
+    },
+    {
+      "trait": "core::cmp::PartialOrd",
+      "kind": "method",
+      "rust": "le",
+      "extract": "le",
+      "has_default": false
+    },
+    {
+      "trait": "core::cmp::PartialOrd",
+      "kind": "method",
+      "rust": "gt",
+      "extract": "gt",
+      "has_default": false
+    },
+    {
+      "trait": "core::cmp::PartialOrd",
+      "kind": "method",
+      "rust": "ge",
+      "extract": "ge",
+      "has_default": false
+    },
+    {
+      "trait": "core::convert::AsRef",
+      "kind": "method",
+      "rust": "as_ref",
+      "extract": "as_ref",
+      "has_default": false
+    },
+    {
+      "trait": "core::convert::From",
+      "kind": "method",
+      "rust": "from",
+      "extract": "from",
+      "has_default": false
+    },
+    {
+      "trait": "core::convert::TryFrom",
+      "kind": "method",
+      "rust": "try_from",
+      "extract": "try_from",
+      "has_default": false
+    },
+    {
+      "trait": "core::default::Default",
+      "kind": "method",
+      "rust": "default",
+      "extract": "default",
+      "has_default": false
+    },
+    {
+      "trait": "core::error::Error",
+      "kind": "parent_clause",
+      "pos": 0,
+      "extract": "fmtDebugInst"
+    },
+    {
+      "trait": "core::error::Error",
+      "kind": "parent_clause",
+      "pos": 1,
+      "extract": "fmtDisplayInst"
+    },
+    {
+      "trait": "core::fmt::Debug",
+      "kind": "method",
+      "rust": "fmt",
+      "extract": "fmt",
+      "has_default": false
+    },
+    {
+      "trait": "core::fmt::Display",
+      "kind": "method",
+      "rust": "fmt",
+      "extract": "fmt",
+      "has_default": false
+    },
+    {
+      "trait": "core::hash::Hash",
+      "kind": "method",
+      "rust": "hash",
+      "extract": "hash",
+      "has_default": false
+    },
+    {
+      "trait": "core::iter::traits::collect::Extend",
+      "kind": "method",
+      "rust": "extend",
+      "extract": "extend",
+      "has_default": false
+    },
+    {
+      "trait": "core::iter::traits::collect::FromIterator",
+      "kind": "method",
+      "rust": "from_iter",
+      "extract": "from_iter",
+      "has_default": false
+    },
+    {
+      "trait": "core::iter::traits::collect::IntoIterator",
+      "kind": "parent_clause",
+      "pos": 0,
+      "extract": "iteratorIteratorInst"
+    },
+    {
+      "trait": "core::iter::traits::collect::IntoIterator",
+      "kind": "method",
+      "rust": "into_iter",
+      "extract": "into_iter",
+      "has_default": false
+    },
+    {
+      "trait": "core::iter::traits::iterator::Iterator",
+      "kind": "method",
+      "rust": "next",
+      "extract": "next",
+      "has_default": false
+    },
+    {
+      "trait": "core::marker::Copy",
+      "kind": "parent_clause",
+      "pos": 0,
+      "extract": "cloneCloneInst"
+    },
+    {
+      "trait": "core::ops::function::Fn",
+      "kind": "parent_clause",
+      "pos": 0,
+      "extract": "FnMutInst"
+    },
+    {
+      "trait": "core::ops::function::Fn",
+      "kind": "method",
+      "rust": "call",
+      "extract": "call",
+      "has_default": false
+    },
+    {
+      "trait": "core::ops::function::FnMut",
+      "kind": "parent_clause",
+      "pos": 0,
+      "extract": "FnOnceInst"
+    },
+    {
+      "trait": "core::ops::function::FnMut",
+      "kind": "method",
+      "rust": "call_mut",
+      "extract": "call_mut",
+      "has_default": false
+    },
+    {
+      "trait": "core::ops::function::FnOnce",
+      "kind": "method",
+      "rust": "call_once",
+      "extract": "call_once",
+      "has_default": false
+    },
+    {
+      "trait": "tls_codec::Deserialize",
+      "kind": "parent_clause",
+      "pos": 0,
+      "extract": "SizeInst"
+    },
+    {
+      "trait": "tls_codec::Deserialize",
+      "kind": "method",
+      "rust": "tls_deserialize",
+      "extract": "tls_deserialize",
+      "has_default": false
+    },
+    {
+      "trait": "tls_codec::Deserialize",
+      "kind": "method",
+      "rust": "tls_deserialize_exact",
+      "extract": "tls_deserialize_exact",
+      "has_default": false
+    },
+    {
+      "trait": "tls_codec::DeserializeBytes",
+      "kind": "parent_clause",
+      "pos": 0,
+      "extract": "SizeInst"
+    },
+    {
+      "trait": "tls_codec::DeserializeBytes",
+      "kind": "method",
+      "rust": "tls_deserialize_bytes",
+      "extract": "tls_deserialize_bytes",
+      "has_default": false
+    },
+    {
+      "trait": "tls_codec::DeserializeBytes",
+      "kind": "method",
+      "rust": "tls_deserialize_exact_bytes",
+      "extract": "tls_deserialize_exact_bytes",
+      "has_default": false
+    },
+    {
+      "trait": "tls_codec::Serialize",
+      "kind": "parent_clause",
+      "pos": 0,
+      "extract": "SizeInst"
+    },
+    {
+      "trait": "tls_codec::Serialize",
+      "kind": "method",
+      "rust": "tls_serialize",
+      "extract": "tls_serialize",
+      "has_default": false
+    },
+    {
+      "trait": "tls_codec::Serialize",
+      "kind": "method",
+      "rust": "tls_serialize_detached",
+      "extract": "tls_serialize_detached",
+      "has_default": false
+    },
+    {
+      "trait": "tls_codec::Size",
+      "kind": "method",
+      "rust": "tls_serialized_len",
+      "extract": "tls_serialized_len",
+      "has_default": false
+    },
+    {
+      "trait": "tls_codec::spec::io::DecodersAgree",
+      "kind": "parent_clause",
+      "pos": 0,
+      "extract": "DeserializeInst"
+    },
+    {
+      "trait": "tls_codec::spec::io::DecodersAgree",
+      "kind": "parent_clause",
+      "pos": 1,
+      "extract": "DeserializeBytesInst"
+    },
+    {
+      "trait": "tls_codec::spec::io::DecodersAgree",
+      "kind": "parent_clause",
+      "pos": 2,
+      "extract": "corecmpPartialEqInst"
+    },
+    {
+      "trait": "tls_codec::spec::io::DecodersAgree",
+      "kind": "method",
+      "rust": "decoders_agree",
+      "extract": "decoders_agree",
+      "has_default": false
+    },
+    {
+      "trait": "tls_codec::spec::io::DecodersAgree",
+      "kind": "method",
+      "rust": "bytes_prefix_only",
+      "extract": "bytes_prefix_only",
+      "has_default": false
+    },
+    {
+      "trait": "tls_codec::spec::io::NonEmptyStd",
+      "kind": "parent_clause",
+      "pos": 0,
+      "extract": "RoundTripStdInst"
+    },
+    {
+      "trait": "tls_codec::spec::io::NonEmptyStd",
+      "kind": "method",
+      "rust": "nonempty_std",
+      "extract": "nonempty_std",
+      "has_default": false
+    },
+    {
+      "trait": "tls_codec::spec::io::RoundTripMixed",
+      "kind": "parent_clause",
+      "pos": 0,
+      "extract": "RoundTripStdInst"
+    },
+    {
+      "trait": "tls_codec::spec::io::RoundTripMixed",
+      "kind": "parent_clause",
+      "pos": 1,
+      "extract": "DecodersAgreeInst"
+    },
+    {
+      "trait": "tls_codec::spec::io::RoundTripMixed",
+      "kind": "method",
+      "rust": "round_trip_mixed",
+      "extract": "round_trip_mixed",
+      "has_default": false
+    },
+    {
+      "trait": "tls_codec::spec::io::RoundTripStd",
+      "kind": "parent_clause",
+      "pos": 0,
+      "extract": "SerializeInst"
+    },
+    {
+      "trait": "tls_codec::spec::io::RoundTripStd",
+      "kind": "parent_clause",
+      "pos": 1,
+      "extract": "DeserializeInst"
+    },
+    {
+      "trait": "tls_codec::spec::io::RoundTripStd",
+      "kind": "parent_clause",
+      "pos": 2,
+      "extract": "corecmpPartialEqInst"
+    },
+    {
+      "trait": "tls_codec::spec::io::RoundTripStd",
+      "kind": "method",
+      "rust": "round_trip_std",
+      "extract": "round_trip_std",
+      "has_default": false
+    },
+    {
+      "trait": "tls_codec::spec::io::RoundTripStd",
+      "kind": "method",
+      "rust": "round_trip_exact",
+      "extract": "round_trip_exact",
+      "has_default": false
+    }
+  ]
+}

@@ -1,0 +1,512 @@
+diff --git a/tls_codec/proofs/tls-codec/lean/TlsCodec/Assumptions/CrateAssumptions.lean b/tls_codec/proofs/tls-codec/lean/TlsCodec/Assumptions/CrateAssumptions.lean
+index e80e17d..4ca20be 100644
+--- a/tls_codec/proofs/tls-codec/lean/TlsCodec/Assumptions/CrateAssumptions.lean
++++ b/tls_codec/proofs/tls-codec/lean/TlsCodec/Assumptions/CrateAssumptions.lean
+@@ -35,7 +35,7 @@ allocation limit would panic instead). Signature exactly as in
+ `Extraction/FunsExternal_Template.lean` (the second component is `out` after the call). -/
+ 
+ /-- [tls_codec::append_bytes] (opaque, `hax.toml`). -/
+-axiom append_bytes
++opaque append_bytes
+   : alloc.vec.Vec Std.U8 → alloc.vec.Vec Std.U8 →
+     RustM ((core.result.Result Unit tls_codec.Error) × (alloc.vec.Vec Std.U8))
+ 
+diff --git a/tls_codec/proofs/tls-codec/lean/TlsCodec/Assumptions/FunsExternal.lean b/tls_codec/proofs/tls-codec/lean/TlsCodec/Assumptions/FunsExternal.lean
+index faefbda..569e26a 100644
+--- a/tls_codec/proofs/tls-codec/lean/TlsCodec/Assumptions/FunsExternal.lean
++++ b/tls_codec/proofs/tls-codec/lean/TlsCodec/Assumptions/FunsExternal.lean
+@@ -36,7 +36,7 @@ open tls_codec
+ /-- [tls_codec::{impl core::fmt::Debug for tls_codec::Error}::fmt]:
+     Source: 'tls_codec/src/lib.rs', lines 74:9-74:14
+     Visibility: public -/
+-axiom Error.Insts.CoreFmtDebug.fmt
++opaque Error.Insts.CoreFmtDebug.fmt
+   :
+   tls_codec.Error → core.fmt.Formatter → RustM ((core.result.Result Unit core.fmt.Error) ×
+     core.fmt.Formatter)
+@@ -44,7 +44,7 @@ axiom Error.Insts.CoreFmtDebug.fmt
+ /-- [tls_codec::{impl core::fmt::Display for tls_codec::Error}::fmt]:
+     Source: 'tls_codec/src/lib.rs', lines 112:4-114:5
+     Visibility: public -/
+-axiom Error.Insts.CoreFmtDisplay.fmt
++opaque Error.Insts.CoreFmtDisplay.fmt
+   :
+   tls_codec.Error → core.fmt.Formatter → RustM ((core.result.Result Unit core.fmt.Error) ×
+     core.fmt.Formatter)
+@@ -52,14 +52,14 @@ axiom Error.Insts.CoreFmtDisplay.fmt
+ /-- [tls_codec::{impl core::fmt::Debug for tls_codec::U24}::fmt]:
+     Source: 'tls_codec/src/lib.rs', lines 381:22-381:27
+     Visibility: public -/
+-axiom U24.Insts.CoreFmtDebug.fmt
++opaque U24.Insts.CoreFmtDebug.fmt
+   :
+   U24 → core.fmt.Formatter → RustM ((core.result.Result Unit core.fmt.Error) ×
+     core.fmt.Formatter)
+ 
+ /-- [tls_codec::quic_vec::write_hex]:
+     Source: 'tls_codec/src/quic_vec.rs', lines 256:0-267:1 -/
+-axiom quic_vec.write_hex
++opaque quic_vec.write_hex
+   :
+   core.fmt.Formatter → Slice Std.U8 → RustM ((core.result.Result Unit core.fmt.Error) ×
+     core.fmt.Formatter)
+@@ -67,7 +67,7 @@ axiom quic_vec.write_hex
+ /-- [tls_codec::quic_vec::{impl core::fmt::Debug for tls_codec::quic_vec::VLBytes}::fmt]:
+     Source: 'tls_codec/src/quic_vec.rs', lines 272:12-276:13
+     Visibility: public -/
+-axiom quic_vec.VLBytes.Insts.CoreFmtDebug.fmt
++opaque quic_vec.VLBytes.Insts.CoreFmtDebug.fmt
+   :
+   quic_vec.VLBytes → core.fmt.Formatter → RustM ((core.result.Result Unit core.fmt.Error) ×
+     core.fmt.Formatter)
+@@ -75,7 +75,7 @@ axiom quic_vec.VLBytes.Insts.CoreFmtDebug.fmt
+ /-- [tls_codec::quic_vec::{impl core::fmt::Debug for tls_codec::quic_vec::VLByteVec}::fmt]:
+     Source: 'tls_codec/src/quic_vec.rs', lines 272:12-276:13
+     Visibility: public -/
+-axiom quic_vec.VLByteVec.Insts.CoreFmtDebug.fmt
++opaque quic_vec.VLByteVec.Insts.CoreFmtDebug.fmt
+   :
+   quic_vec.VLByteVec → core.fmt.Formatter → RustM ((core.result.Result Unit core.fmt.Error) ×
+     core.fmt.Formatter)
+@@ -83,7 +83,7 @@ axiom quic_vec.VLByteVec.Insts.CoreFmtDebug.fmt
+ /-- [tls_codec::quic_vec::{impl core::fmt::Debug for tls_codec::quic_vec::VLByteSlice<'_0>}::fmt]:
+     Source: 'tls_codec/src/quic_vec.rs', lines 616:4-620:5
+     Visibility: public -/
+-axiom quic_vec.VLByteSlice.Insts.CoreFmtDebug.fmt
++opaque quic_vec.VLByteSlice.Insts.CoreFmtDebug.fmt
+   :
+   quic_vec.VLByteSlice → core.fmt.Formatter → RustM ((core.result.Result Unit core.fmt.Error) ×
+     core.fmt.Formatter)
+@@ -91,7 +91,7 @@ axiom quic_vec.VLByteSlice.Insts.CoreFmtDebug.fmt
+ /-- [tls_codec::tls_vec::{impl core::fmt::Debug for tls_codec::tls_vec::TlsVecU8<T>}::fmt]:
+     Source: 'tls_codec/src/tls_vec.rs', lines 528:21-528:26
+     Visibility: public -/
+-axiom tls_vec.TlsVecU8.Insts.CoreFmtDebug.fmt
++opaque tls_vec.TlsVecU8.Insts.CoreFmtDebug.fmt
+   {T : Type _} (corefmtDebugInst : core.fmt.Debug T) :
+   tls_vec.TlsVecU8 T → core.fmt.Formatter → RustM ((core.result.Result Unit core.fmt.Error) ×
+     core.fmt.Formatter)
+@@ -99,7 +99,7 @@ axiom tls_vec.TlsVecU8.Insts.CoreFmtDebug.fmt
+ /-- [tls_codec::tls_vec::{impl core::fmt::Debug for tls_codec::tls_vec::TlsVecU16<T>}::fmt]:
+     Source: 'tls_codec/src/tls_vec.rs', lines 528:21-528:26
+     Visibility: public -/
+-axiom tls_vec.TlsVecU16.Insts.CoreFmtDebug.fmt
++opaque tls_vec.TlsVecU16.Insts.CoreFmtDebug.fmt
+   {T : Type _} (corefmtDebugInst : core.fmt.Debug T) :
+   tls_vec.TlsVecU16 T → core.fmt.Formatter → RustM ((core.result.Result Unit core.fmt.Error) ×
+     core.fmt.Formatter)
+@@ -107,7 +107,7 @@ axiom tls_vec.TlsVecU16.Insts.CoreFmtDebug.fmt
+ /-- [tls_codec::tls_vec::{impl core::fmt::Debug for tls_codec::tls_vec::TlsVecU24<T>}::fmt]:
+     Source: 'tls_codec/src/tls_vec.rs', lines 528:21-528:26
+     Visibility: public -/
+-axiom tls_vec.TlsVecU24.Insts.CoreFmtDebug.fmt
++opaque tls_vec.TlsVecU24.Insts.CoreFmtDebug.fmt
+   {T : Type _} (corefmtDebugInst : core.fmt.Debug T) :
+   tls_vec.TlsVecU24 T → core.fmt.Formatter → RustM ((core.result.Result Unit core.fmt.Error) ×
+     core.fmt.Formatter)
+@@ -115,7 +115,7 @@ axiom tls_vec.TlsVecU24.Insts.CoreFmtDebug.fmt
+ /-- [tls_codec::tls_vec::{impl core::fmt::Debug for tls_codec::tls_vec::TlsVecU32<T>}::fmt]:
+     Source: 'tls_codec/src/tls_vec.rs', lines 528:21-528:26
+     Visibility: public -/
+-axiom tls_vec.TlsVecU32.Insts.CoreFmtDebug.fmt
++opaque tls_vec.TlsVecU32.Insts.CoreFmtDebug.fmt
+   {T : Type _} (corefmtDebugInst : core.fmt.Debug T) :
+   tls_vec.TlsVecU32 T → core.fmt.Formatter → RustM ((core.result.Result Unit core.fmt.Error) ×
+     core.fmt.Formatter)
+@@ -123,7 +123,7 @@ axiom tls_vec.TlsVecU32.Insts.CoreFmtDebug.fmt
+ /-- [tls_codec::tls_vec::{impl core::fmt::Debug for tls_codec::tls_vec::SecretTlsVecU8<T>}::fmt]:
+     Source: 'tls_codec/src/tls_vec.rs', lines 528:21-528:26
+     Visibility: public -/
+-axiom tls_vec.SecretTlsVecU8.Insts.CoreFmtDebug.fmt
++opaque tls_vec.SecretTlsVecU8.Insts.CoreFmtDebug.fmt
+   {T : Type _} (corefmtDebugInst : core.fmt.Debug T) (zeroizeZeroizeInst :
+   zeroize.Zeroize T) :
+   tls_vec.SecretTlsVecU8 T → core.fmt.Formatter → RustM ((core.result.Result Unit core.fmt.Error) ×
+@@ -132,7 +132,7 @@ axiom tls_vec.SecretTlsVecU8.Insts.CoreFmtDebug.fmt
+ /-- [tls_codec::tls_vec::{impl core::fmt::Debug for tls_codec::tls_vec::SecretTlsVecU16<T>}::fmt]:
+     Source: 'tls_codec/src/tls_vec.rs', lines 528:21-528:26
+     Visibility: public -/
+-axiom tls_vec.SecretTlsVecU16.Insts.CoreFmtDebug.fmt
++opaque tls_vec.SecretTlsVecU16.Insts.CoreFmtDebug.fmt
+   {T : Type _} (corefmtDebugInst : core.fmt.Debug T) (zeroizeZeroizeInst :
+   zeroize.Zeroize T) :
+   tls_vec.SecretTlsVecU16 T → core.fmt.Formatter → RustM ((core.result.Result Unit core.fmt.Error) ×
+@@ -141,7 +141,7 @@ axiom tls_vec.SecretTlsVecU16.Insts.CoreFmtDebug.fmt
+ /-- [tls_codec::tls_vec::{impl core::fmt::Debug for tls_codec::tls_vec::SecretTlsVecU24<T>}::fmt]:
+     Source: 'tls_codec/src/tls_vec.rs', lines 528:21-528:26
+     Visibility: public -/
+-axiom tls_vec.SecretTlsVecU24.Insts.CoreFmtDebug.fmt
++opaque tls_vec.SecretTlsVecU24.Insts.CoreFmtDebug.fmt
+   {T : Type _} (corefmtDebugInst : core.fmt.Debug T) (zeroizeZeroizeInst :
+   zeroize.Zeroize T) :
+   tls_vec.SecretTlsVecU24 T → core.fmt.Formatter → RustM ((core.result.Result Unit core.fmt.Error) ×
+@@ -150,7 +150,7 @@ axiom tls_vec.SecretTlsVecU24.Insts.CoreFmtDebug.fmt
+ /-- [tls_codec::tls_vec::{impl core::fmt::Debug for tls_codec::tls_vec::SecretTlsVecU32<T>}::fmt]:
+     Source: 'tls_codec/src/tls_vec.rs', lines 528:21-528:26
+     Visibility: public -/
+-axiom tls_vec.SecretTlsVecU32.Insts.CoreFmtDebug.fmt
++opaque tls_vec.SecretTlsVecU32.Insts.CoreFmtDebug.fmt
+   {T : Type _} (corefmtDebugInst : core.fmt.Debug T) (zeroizeZeroizeInst :
+   zeroize.Zeroize T) :
+   tls_vec.SecretTlsVecU32 T → core.fmt.Formatter → RustM ((core.result.Result Unit core.fmt.Error) ×
+@@ -159,7 +159,7 @@ axiom tls_vec.SecretTlsVecU32.Insts.CoreFmtDebug.fmt
+ /-- [tls_codec::tls_vec::{impl core::fmt::Debug for tls_codec::tls_vec::TlsByteVecU8}::fmt]:
+     Source: 'tls_codec/src/tls_vec.rs', lines 734:28-734:33
+     Visibility: public -/
+-axiom tls_vec.TlsByteVecU8.Insts.CoreFmtDebug.fmt
++opaque tls_vec.TlsByteVecU8.Insts.CoreFmtDebug.fmt
+   :
+   tls_vec.TlsByteVecU8 → core.fmt.Formatter → RustM ((core.result.Result Unit core.fmt.Error) ×
+     core.fmt.Formatter)
+@@ -167,7 +167,7 @@ axiom tls_vec.TlsByteVecU8.Insts.CoreFmtDebug.fmt
+ /-- [tls_codec::tls_vec::{impl core::fmt::Debug for tls_codec::tls_vec::TlsByteVecU16}::fmt]:
+     Source: 'tls_codec/src/tls_vec.rs', lines 734:28-734:33
+     Visibility: public -/
+-axiom tls_vec.TlsByteVecU16.Insts.CoreFmtDebug.fmt
++opaque tls_vec.TlsByteVecU16.Insts.CoreFmtDebug.fmt
+   :
+   tls_vec.TlsByteVecU16 → core.fmt.Formatter → RustM ((core.result.Result Unit core.fmt.Error) ×
+     core.fmt.Formatter)
+@@ -175,7 +175,7 @@ axiom tls_vec.TlsByteVecU16.Insts.CoreFmtDebug.fmt
+ /-- [tls_codec::tls_vec::{impl core::fmt::Debug for tls_codec::tls_vec::TlsByteVecU24}::fmt]:
+     Source: 'tls_codec/src/tls_vec.rs', lines 734:28-734:33
+     Visibility: public -/
+-axiom tls_vec.TlsByteVecU24.Insts.CoreFmtDebug.fmt
++opaque tls_vec.TlsByteVecU24.Insts.CoreFmtDebug.fmt
+   :
+   tls_vec.TlsByteVecU24 → core.fmt.Formatter → RustM ((core.result.Result Unit core.fmt.Error) ×
+     core.fmt.Formatter)
+@@ -183,7 +183,7 @@ axiom tls_vec.TlsByteVecU24.Insts.CoreFmtDebug.fmt
+ /-- [tls_codec::tls_vec::{impl core::fmt::Debug for tls_codec::tls_vec::TlsByteVecU32}::fmt]:
+     Source: 'tls_codec/src/tls_vec.rs', lines 734:28-734:33
+     Visibility: public -/
+-axiom tls_vec.TlsByteVecU32.Insts.CoreFmtDebug.fmt
++opaque tls_vec.TlsByteVecU32.Insts.CoreFmtDebug.fmt
+   :
+   tls_vec.TlsByteVecU32 → core.fmt.Formatter → RustM ((core.result.Result Unit core.fmt.Error) ×
+     core.fmt.Formatter)
+@@ -191,7 +191,7 @@ axiom tls_vec.TlsByteVecU32.Insts.CoreFmtDebug.fmt
+ /-- [tls_codec::varint::{impl core::fmt::Debug for tls_codec::varint::TlsVarInt}::fmt]:
+     Source: 'tls_codec/src/varint.rs', lines 6:9-6:14
+     Visibility: public -/
+-axiom varint.TlsVarInt.Insts.CoreFmtDebug.fmt
++opaque varint.TlsVarInt.Insts.CoreFmtDebug.fmt
+   :
+   varint.TlsVarInt → core.fmt.Formatter → RustM ((core.result.Result Unit core.fmt.Error) ×
+     core.fmt.Formatter)
+@@ -1072,14 +1072,14 @@ def Box.Insts.Tls_codecDeserializeBytes.tls_deserialize_bytes
+ 
+ /-- [tls_codec::quic_vec::secret_bytes::{impl core::fmt::Debug for SecretVLBytes}::fmt]
+     (template's backward `Formatter` function dropped, as for the other `fmt` axioms). -/
+-axiom quic_vec.secret_bytes.SecretVLBytes.Insts.CoreFmtDebug.fmt
++opaque quic_vec.secret_bytes.SecretVLBytes.Insts.CoreFmtDebug.fmt
+   :
+   quic_vec.secret_bytes.SecretVLBytes → core.fmt.Formatter → RustM
+     ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+ 
+ /-- [tls_codec::quic_vec::secret_byte_vec::{impl core::fmt::Debug for SecretVLByteVec}::fmt]
+     (template's backward `Formatter` function dropped). -/
+-axiom quic_vec.secret_byte_vec.SecretVLByteVec.Insts.CoreFmtDebug.fmt
++opaque quic_vec.secret_byte_vec.SecretVLByteVec.Insts.CoreFmtDebug.fmt
+   :
+   quic_vec.secret_byte_vec.SecretVLByteVec → core.fmt.Formatter → RustM
+     ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+diff --git a/tls_codec/proofs/tls-codec/lean/TlsCodec/Assumptions/MissingCoreModels.lean b/tls_codec/proofs/tls-codec/lean/TlsCodec/Assumptions/MissingCoreModels.lean
+index b2d822b..5f6abff 100644
+--- a/tls_codec/proofs/tls-codec/lean/TlsCodec/Assumptions/MissingCoreModels.lean
++++ b/tls_codec/proofs/tls-codec/lean/TlsCodec/Assumptions/MissingCoreModels.lean
+@@ -18,6 +18,104 @@ set_option linter.style.whitespace false
+ set_option linter.style.setOption false
+ set_option linter.style.longLine false
+ 
++/-! ## Linear-time `Slice.from` and `Vec.extend_from_slice` (performance only)
++
++`ListN.fromList` stores at each `cons` the length of the tail (a `Nat` field), recomputed at
++each step: quadratic. `Slice.from` goes through it, and so do hax's `seq_extend`
++(`Vec::extend_from_slice`) and the `Read` models below, called on the whole remaining input
++at each `read`: decoding a `VLBytes` of n bytes was cubic in the interpreter.
++The `@[csimp]` lemmas below make code compiled after this point (these models, the extraction,
++the harness) use a linear version (counter + tail recursion). They are proved equal, so no
++statement or proof changes. (Code compiled before, i.e. inside Aeneas / hax, is unaffected:
++the principled fix is the same `csimp` on `ListN.fromList` inside Aeneas `Data/ListN.lean`.) -/
++
++namespace Aeneas.Data.ListN
++
++/-- Tail-recursive: consumes the (reversed) list, consing onto `acc` and counting. -/
++def ListN.fromListGo {α : Type _} : List α → (n : Nat) × ListN α n → (n : Nat) × ListN α n
++  | [], acc => acc
++  | x :: xs, acc => ListN.fromListGo xs ⟨acc.1 + 1, .cons x acc.2⟩
++
++theorem ListN.fromListGo_spec {α : Type _} (l : List α) (acc : (n : Nat) × ListN α n) :
++    (ListN.fromListGo l acc).1 = acc.1 + l.length ∧
++    (ListN.fromListGo l acc).2.toList = l.reverse ++ acc.2.toList := by
++  induction l generalizing acc with
++  | nil => simp [ListN.fromListGo]
++  | cons x xs ih =>
++    obtain ⟨h1, h2⟩ := ih ⟨acc.1 + 1, .cons x acc.2⟩
++    refine ⟨?_, ?_⟩
++    · simp only [ListN.fromListGo]; rw [h1]; simp; omega
++    · simp only [ListN.fromListGo]; rw [h2]; simp [ListN.toList]
++
++/-- Linear-time `ListN.fromList` (equal to it: `ListN.fromListFast_eq`). -/
++def ListN.fromListFast {α : Type _} (l : List α) : ListN α l.length :=
++  if h : (ListN.fromListGo l.reverse ⟨0, .nil⟩).1 = l.length then
++    h ▸ (ListN.fromListGo l.reverse ⟨0, .nil⟩).2
++  else ListN.fromList l
++
++theorem ListN.fromListFast_eq {α : Type _} (l : List α) :
++    ListN.fromListFast l = ListN.fromList l := by
++  have hc : ∀ (n : Nat) (x : ListN α n) (h : n = l.length), (h ▸ x).toList = x.toList := by
++    intro n x h; subst h; rfl
++  have ⟨h1, h2⟩ := ListN.fromListGo_spec l.reverse ⟨0, .nil⟩
++  simp at h1 h2
++  unfold ListN.fromListFast
++  rw [dif_pos (by simpa using h1)]
++  apply ListN.toList_inj
++  rw [hc, h2, ListN.from_to_inverse]
++  simp [ListN.toList]
++
++end Aeneas.Data.ListN
++
++namespace Aeneas.Std
++
++/-- Linear-time `Slice.from` (equal to it, see `Slice.from_eq_fromFast`). -/
++def Slice.fromFast {α : Type _} (l : List α) (h : l.length ≤ Usize.max) : Slice α :=
++  { leng := l.length, list := Aeneas.Data.ListN.ListN.fromListFast l, bound := h }
++
++@[csimp] theorem Slice.from_eq_fromFast : @Slice.from = @Slice.fromFast := by
++  funext α l h
++  simp [Slice.from, Slice.fromFast, Aeneas.Data.ListN.ListN.fromListFast_eq]
++
++end Aeneas.Std
++
++namespace CoreModels
++
++/-- `rust_primitives.sequence.seq_extend` with the linear `Slice.fromFast`. -/
++def rust_primitives.sequence.seq_extendFast
++  {T : Type _} (corecloneCloneInst : core.clone.Clone T) :
++  rust_primitives.sequence.Seq T → Slice T → RustM
++    (rust_primitives.sequence.Seq T) := fun s src =>
++  match (src.val.mapM corecloneCloneInst.clone).match with
++  | .ok cloned =>
++    let combined := s.val ++ cloned
++    if h : combined.length ≤ Usize.max then ok (Slice.fromFast combined h)
++    else fail .panic
++  | .vis (.fail e) _ => fail e
++  | .div => div
++
++@[csimp] theorem rust_primitives.sequence.seq_extend_eq_fromFast :
++    @rust_primitives.sequence.seq_extend = @rust_primitives.sequence.seq_extendFast := by
++  funext T inst s src
++  simp only [rust_primitives.sequence.seq_extend, rust_primitives.sequence.seq_extendFast,
++    Slice.from_eq_fromFast]
++  rfl
++
++/-- `alloc.vec.Vec.extend_from_slice` calling `seq_extendFast`. -/
++def alloc.vec.Vec.extend_from_sliceFast
++  {T : Type _} (corecloneCloneInst : core.clone.Clone T) (self : alloc.vec.Vec T)
++  (other : Slice T) : RustM (alloc.vec.Vec T) := do
++  let s ← rust_primitives.sequence.seq_extendFast corecloneCloneInst self other
++  ok s
++
++@[csimp] theorem alloc.vec.Vec.extend_from_slice_eq_fromFast :
++    @alloc.vec.Vec.extend_from_slice = @alloc.vec.Vec.extend_from_sliceFast := by
++  funext T inst s src
++  simp only [alloc.vec.Vec.extend_from_slice, alloc.vec.Vec.extend_from_sliceFast,
++    rust_primitives.sequence.seq_extend_eq_fromFast]
++
++end CoreModels
++
+ /-- Hand-written stopgap (not generated): `alloc::string::FromUtf8Error` is
+     referenced by Extraction/Funs.lean but not provided by CoreModels
+     (hax-lean v0.3.34).
+@@ -99,13 +197,13 @@ def alloc.string.String.as_bytes (self : alloc.string.String) : RustM (Slice Std
+ namespace CoreModels
+ 
+ /-- [alloc::string::{impl core::fmt::Display for FromUtf8Error}::fmt] -/
+-axiom alloc.string.FromUtf8Error.Insts.CoreFmtDisplay.fmt :
++opaque alloc.string.FromUtf8Error.Insts.CoreFmtDisplay.fmt :
+   alloc.string.FromUtf8Error → core.fmt.Formatter →
+   RustM ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+ 
+ /-- [alloc::string::{impl core::fmt::Display for FromUtf8Error}] -/
+ @[reducible]
+-noncomputable def alloc.string.FromUtf8Error.Insts.CoreFmtDisplay :
++def alloc.string.FromUtf8Error.Insts.CoreFmtDisplay :
+   core.fmt.Display alloc.string.FromUtf8Error := {
+   fmt := alloc.string.FromUtf8Error.Insts.CoreFmtDisplay.fmt
+ }
+@@ -138,7 +236,7 @@ def core.mem.take
+ /-- [core::mem::size_of]. A type-directed constant, so it cannot be defined over
+     an arbitrary `Type`: opaque, with its value fixed below for the types this
+     crate queries (`primitives.rs:162`, `lib.rs:412`, `lib.rs:429`). -/
+-axiom core.mem.size_of (T : Type _) : RustM Std.Usize
++opaque core.mem.size_of (T : Type _) : RustM Std.Usize
+ 
+ axiom core.mem.size_of_U8 : core.mem.size_of Std.U8 = ok 1#usize
+ axiom core.mem.size_of_U16 : core.mem.size_of Std.U16 = ok 2#usize
+@@ -206,17 +304,17 @@ def alloc.vec.Vec.Insts.CoreIterTraitsCollectExtendSharedAT.extend
+     (it, self)
+ 
+ /-- [alloc::vec::{impl core::hash::Hash for Vec<T>}::hash] -/
+-axiom alloc.vec.Vec.Insts.CoreHashHash.hash
++opaque alloc.vec.Vec.Insts.CoreHashHash.hash
+   {T H : Type _} (HashInst : core.hash.Hash T) (HasherInst : core.hash.Hasher H) :
+   alloc.vec.Vec T → H → RustM H
+ 
+ /-- [alloc::vec::{impl core::cmp::Ord for Vec<T>}::cmp] -/
+-axiom alloc.vec.Vec.Insts.CoreCmpOrd.cmp
++opaque alloc.vec.Vec.Insts.CoreCmpOrd.cmp
+   {T : Type _} (OrdInst : core.cmp.Ord T) :
+   alloc.vec.Vec T → alloc.vec.Vec T → RustM core.cmp.Ordering
+ 
+ /-- [alloc::vec::{Vec<T>}::retain] -/
+-axiom alloc.vec.Vec.retain
++opaque alloc.vec.Vec.retain
+   {T F : Type _} (FnMutInst : core.ops.function.FnMut F T Bool) :
+   alloc.vec.Vec T → F → RustM (alloc.vec.Vec T)
+ 
+@@ -247,7 +345,7 @@ DEVIATIONS(std), all documented at the item:
+   only observable through `Debug`, which is opaque);
+ - a buffer returned by an arbitrary model reader may have another length than the one passed
+   (impossible in Rust); the default methods re-cut it to the caller's length;
+-- `read_to_end` reads through `read` in chunks of 32 bytes (std: `read_buf` into the vector's
++- `read_to_end` reads through `read` in chunks of 32 bytes growing (x8) up to 1 MiB (std: `read_buf` into the vector's
+   spare capacity, adaptive sizes). For a reader whose `read` returns `min(n, available)`
+   bytes (`&[u8]`, `Take` over it) the result is the same. -/
+ 
+@@ -280,13 +378,13 @@ def core.io.error.Error.kind (self : core.io.error.Error) : RustM core.io.error.
+ def core.io.error.Error.READ_EXACT_EOF : core.io.error.Error := ⟨.UnexpectedEof⟩
+ 
+ /-- [core::io::error::{impl core::fmt::Debug for Error}::fmt] -/
+-axiom core.io.error.Error.Insts.CoreFmtDebug.fmt :
++opaque core.io.error.Error.Insts.CoreFmtDebug.fmt :
+   core.io.error.Error → core.fmt.Formatter →
+   RustM ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+ 
+ /-- [core::io::error::{impl core::fmt::Debug for Error}] -/
+ @[reducible]
+-noncomputable def core.io.error.Error.Insts.CoreFmtDebug : core.fmt.Debug core.io.error.Error := {
++def core.io.error.Error.Insts.CoreFmtDebug : core.fmt.Debug core.io.error.Error := {
+   fmt := core.io.error.Error.Insts.CoreFmtDebug.fmt
+ }
+ 
+@@ -440,28 +538,28 @@ def alloc.core.io.util.Take.Insts.AllocIoReadRead {T : Type _}
+ /-- [alloc::io::read::Read::read_to_end] (provided method, `default_read_to_end`): read until
+     `Ok(0)`, appending to `buf`; `Interrupted` is retried; another error is returned with the
+     bytes read so far left in `buf`; `Ok(bytes appended)`. DEVIATION(std): reads through
+-    `read` in 32-byte chunks (see the section note). The backward function is the identity
++    `read` in chunks of 32 bytes, multiplied by 8 after each full read up to 1 MiB (see the section note). The backward function is the identity
+     (the reader is returned updated). -/
+ def alloc.io.read.Read.read_to_end.default {Self : Type _} (ReadInst : alloc.io.read.Read Self)
+   (self : Self) (buf : alloc.vec.Vec Std.U8) :
+   RustM ((core.result.Result Std.Usize core.io.error.Error) × Self × alloc.vec.Vec Std.U8 ×
+     (Self → Self)) := do
+-  let (r, s, v) ← loop (fun (p : Self × alloc.vec.Vec Std.U8) => do
+-      let (s, v) := p
+-      let chunk : Slice Std.U8 := (Slice.from (List.replicate 32 0#u8) (by simp [Usize.max]; scalar_tac))
++  let (r, s, v, _) ← loop (fun (p : Self × alloc.vec.Vec Std.U8 × Nat) => do
++      let (s, v, sz) := p
++      let chunk : Slice Std.U8 := (Slice.from (List.replicate (min sz 1048576) 0#u8) (by simp [Usize.max]; scalar_tac))
+       let (r, s1, chunk1) ← ReadInst.read s chunk
+       match r with
+       | .Ok n =>
+-        if n.val = 0 then ok (done (core.result.Result.Ok (), s1, v))
+-        else if n.val > 32 then fail .panic
++        if n.val = 0 then ok (done (core.result.Result.Ok (), s1, v, sz))
++        else if n.val > sz then fail .panic
+         else
+           let v1 ← alloc.vec.Vec.extend_from_slice core.U8.Insts.CoreCloneClone v
+             (Slice.from (chunk1.val.take n.val) (by have := chunk1.property; simp <;> omega))
+-          ok (cont (s1, v1))
++          ok (cont (s1, v1, if n.val = sz then min (8 * sz) 1048576 else sz))
+       | .Err e =>
+-        if e.repr_kind = .Interrupted then ok (cont (s1, v))
+-        else ok (done (core.result.Result.Err e, s1, v)))
+-    (self, buf)
++        if e.repr_kind = .Interrupted then ok (cont (s1, v, sz))
++        else ok (done (core.result.Result.Err e, s1, v, sz)))
++    (self, buf, 32)
+   match r with
+   | .Ok () =>
+     let n ← Slice.len (Slice.from v.val v.property) - Slice.len (Slice.from buf.val buf.property)
+diff --git a/tls_codec/proofs/tls-codec/lean/TlsCodec/Assumptions/MissingThirdPartyModels.lean b/tls_codec/proofs/tls-codec/lean/TlsCodec/Assumptions/MissingThirdPartyModels.lean
+index 0ad57a8..3e257aa 100644
+--- a/tls_codec/proofs/tls-codec/lean/TlsCodec/Assumptions/MissingThirdPartyModels.lean
++++ b/tls_codec/proofs/tls-codec/lean/TlsCodec/Assumptions/MissingThirdPartyModels.lean
+@@ -26,7 +26,7 @@ structure zeroize.Zeroize (Self : Type _) where
+     (zeroize 1.9, src/lib.rs 520:0-538:1), referenced by the `Zeroize` impls of
+     `tls_vec.SecretTlsVecU*` in Extraction/Funs.lean. Left opaque: the real
+     function zeroizes the elements and leaves the vector empty. -/
+-axiom zeroize.alloc.vec.Vec.Insts.ZeroizeZeroize.zeroize
++opaque zeroize.alloc.vec.Vec.Insts.ZeroizeZeroize.zeroize
+   {Z : Type _} (zeroizeZeroizeInst : zeroize.Zeroize Z) :
+   alloc.vec.Vec Z → RustM (alloc.vec.Vec Z)
+ 
+diff --git a/tls_codec/proofs/tls-codec/lean/TlsCodec/Extraction/Funs.lean b/tls_codec/proofs/tls-codec/lean/TlsCodec/Extraction/Funs.lean
+index 445b2fb..b23ec2b 100644
+--- a/tls_codec/proofs/tls-codec/lean/TlsCodec/Extraction/Funs.lean
++++ b/tls_codec/proofs/tls-codec/lean/TlsCodec/Extraction/Funs.lean
+@@ -1469,7 +1469,7 @@ def U24.MIN : RustM U24 := do
+ /-- [tls_codec::{impl core::convert::From<tls_codec::U24> for usize}::from::LEN]
+     Source: 'tls_codec/src/lib.rs', lines 425:8-425:57 -/
+ @[global_simps, irreducible]
+-def FromUsizeU24.from.LEN : RustM Std.Usize := core.mem.size_of Std.Usize
++def FromUsizeU24.from.LEN : RustM Std.Usize := (ok 8#usize : RustM Std.Usize)
+ 
+ /-- [tls_codec::{impl core::convert::From<tls_codec::U24> for usize}::from]:
+     Source: 'tls_codec/src/lib.rs', lines 424:4-429:5
+@@ -1515,7 +1515,7 @@ def Error.Insts.CoreConvertFromTryFromSliceError : core.convert.From Error
+     Source: 'tls_codec/src/lib.rs', lines 442:8-442:57 -/
+ @[global_simps, irreducible]
+ def TryFromU24UsizeError.try_from.LEN : RustM Std.Usize :=
+-  core.mem.size_of Std.Usize
++  (ok 8#usize : RustM Std.Usize)
+ 
+ /-- [tls_codec::{impl core::convert::TryFrom<usize, tls_codec::Error> for tls_codec::U24}::try_from]:
+     Source: 'tls_codec/src/lib.rs', lines 441:4-450:5
+@@ -2022,7 +2022,7 @@ def U8.Insts.Tls_codecDeserializeBytes.tls_deserialize_bytes
+   (bytes : Slice Std.U8) :
+   RustM (core.result.Result (Std.U8 × (Slice Std.U8)) Error)
+   := do
+-  let len ← core.mem.size_of Std.U8
++  let len ← (ok 1#usize : RustM Std.Usize)
+   let o ←
+     core.slice.Slice.get
+       (core.ops.range.RangeToUsize.Insts.CoreSliceIndexSliceIndexSliceSlice
+@@ -2428,7 +2428,7 @@ def U16.Insts.Tls_codecDeserializeBytes.tls_deserialize_bytes
+   (bytes : Slice Std.U8) :
+   RustM (core.result.Result (Std.U16 × (Slice Std.U8)) Error)
+   := do
+-  let len ← core.mem.size_of Std.U16
++  let len ← (ok 2#usize : RustM Std.Usize)
+   let o ←
+     core.slice.Slice.get
+       (core.ops.range.RangeToUsize.Insts.CoreSliceIndexSliceIndexSliceSlice
+@@ -2715,7 +2715,7 @@ def U24.Insts.Tls_codecDeserializeBytes.tls_deserialize_bytes
+   (bytes : Slice Std.U8) :
+   RustM (core.result.Result (U24 × (Slice Std.U8)) Error)
+   := do
+-  let len ← core.mem.size_of U24
++  let len ← (ok 3#usize : RustM Std.Usize)
+   let o ←
+     core.slice.Slice.get
+       (core.ops.range.RangeToUsize.Insts.CoreSliceIndexSliceIndexSliceSlice
+@@ -2997,7 +2997,7 @@ def U32.Insts.Tls_codecDeserializeBytes.tls_deserialize_bytes
+   (bytes : Slice Std.U8) :
+   RustM (core.result.Result (Std.U32 × (Slice Std.U8)) Error)
+   := do
+-  let len ← core.mem.size_of Std.U32
++  let len ← (ok 4#usize : RustM Std.Usize)
+   let o ←
+     core.slice.Slice.get
+       (core.ops.range.RangeToUsize.Insts.CoreSliceIndexSliceIndexSliceSlice
+@@ -3284,7 +3284,7 @@ def U64.Insts.Tls_codecDeserializeBytes.tls_deserialize_bytes
+   (bytes : Slice Std.U8) :
+   RustM (core.result.Result (Std.U64 × (Slice Std.U8)) Error)
+   := do
+-  let len ← core.mem.size_of Std.U64
++  let len ← (ok 8#usize : RustM Std.Usize)
+   let o ←
+     core.slice.Slice.get
+       (core.ops.range.RangeToUsize.Insts.CoreSliceIndexSliceIndexSliceSlice

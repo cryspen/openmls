@@ -1,0 +1,22 @@
+diff --git a/traits/proofs/traits-codec/lean/TraitsCodec/Extraction/Funs.lean b/traits/proofs/traits-codec/lean/TraitsCodec/Extraction/Funs.lean
+index 6dd197356..7bb7dd3ed 100644
+--- a/traits/proofs/traits-codec/lean/TraitsCodec/Extraction/Funs.lean
++++ b/traits/proofs/traits-codec/lean/TraitsCodec/Extraction/Funs.lean
+@@ -37,7 +37,7 @@ namespace openmls_traits
+     Visibility: public -/
+ def types.SignatureScheme.Insts.Tls_codecSize.tls_serialized_len
+   (self : types.SignatureScheme) : RustM Std.Usize := do
+-  let __tls_len ← core.mem.size_of Std.U16
++  let __tls_len ← (ok 2#usize : RustM Std.Usize)
+   tls_codec.len_add __tls_len 0#usize
+ 
+ /-- Trait implementation: [openmls_traits::types::{impl tls_codec::Size for openmls_traits::types::SignatureScheme}]
+@@ -900,7 +900,7 @@ impl_def types.VerifiableCiphersuite.Insts.Tls_codecSpecIoNonEmptyStd :
+     Visibility: public -/
+ def types.Ciphersuite.Insts.Tls_codecSize.tls_serialized_len
+   (self : types.Ciphersuite) : RustM Std.Usize := do
+-  let __tls_len ← core.mem.size_of Std.U16
++  let __tls_len ← (ok 2#usize : RustM Std.Usize)
+   tls_codec.len_add __tls_len 0#usize
+ 
+ /-- Trait implementation: [openmls_traits::types::{impl tls_codec::Size for openmls_traits::types::Ciphersuite}]

@@ -1,0 +1,54 @@
+# Lake configuration of the openmls-full Lean project. `scripts/setup.sh`
+# copies it to `lean/lakefile.toml`, replacing the one hax generates (which
+# pins other revisions of the aeneas and hax Lean libraries).
+name = "OpenmlsFull"
+version = "0.1.0"
+defaultTargets = ["OpenmlsFull"]
+
+[[lean_lib]]
+name = "OpenmlsFull"
+# The extracted names contain `__`.
+leanOptions = { weak.linter.style.nameCheck = false }
+# Report all errors of a file, not only the first 100.
+moreLeanArgs = ["-DmaxErrors=1000000"]
+
+# The Lean library of aeneas, at the revision that the aeneas binary of the
+# extraction targets (and that TlsCodec uses).
+[[require]]
+name = "aeneas"
+git = "https://github.com/cryspen/aeneas"
+rev = "38960402afe18843ea3e4a5233b242cb194e96a8"
+subDir = "backends/lean"
+
+# hax core models (Lean). v0.3.34, the version TlsCodec builds on: its
+# `MissingCoreModels` conflicts with later versions.
+[[require]]
+name = "hax"
+git = "https://github.com/cryspen/hax-lean"
+rev = "v0.3.34"
+
+# TlsCodec: the Lean extraction of tls_codec, at the revision of the
+# `[patch.crates-io]` of the workspace `Cargo.toml`. The extracted openmls
+# code refers to its definitions.
+[[require]]
+name = "TlsCodec"
+git = "https://github.com/cryspen/formats"
+rev = "51fb27393f3dde769a181f93b4cddfc346113478"
+subDir = "tls_codec/proofs/tls-codec/lean"
+
+# TraitsCodec: the Lean extraction of the `openmls_traits` types and their
+# tls_codec impls, which the extracted openmls code refers to. It is part of
+# the tls_codec verification work on the cryspen/openmls fork (branch
+# `openmls_tls_codec_091126_lean4.35`), not yet in this repository.
+[[require]]
+name = "TraitsCodec"
+git = "https://github.com/cryspen/openmls"
+rev = "747d5c10263df6eec70a6dfdf811696ac5431bfd"
+subDir = "traits/proofs/traits-codec/lean"
+
+# The test-vector harness (`Harness/`, linked as `lean/Harness` by
+# `scripts/setup.sh`): `lake build Harness`, then `Harness/run.sh`.
+[[lean_lib]]
+name = "Harness"
+roots = ["Harness.Main", "Harness.CryptoTest", "Harness.ModelsTest"]
+globs = ["Harness.+"]
