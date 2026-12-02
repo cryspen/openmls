@@ -39,3 +39,13 @@ openmls_libcrux_crypto = { version = "0.4.0", path = "libcrux_crypto" }
 openmls_memory_storage = { version = "0.6.0", path = "memory_storage" }
 openmls_serialization_helpers = { version = "0.1.0", path = "serialization_helpers" }
 openmls_sqlite_storage = { version = "0.3.0", path = "sqlite_storage" }
+
+# tls_codec at the revision of the cryspen/formats fork whose Lean extraction
+# (the `TlsCodec` Lean package) the Lean extraction of openmls builds on (see
+# `openmls/proofs/openmls-full/README.md`): the extracted openmls code refers
+# to tls_codec items, so both must come from the same sources. Compared to
+# tls_codec 0.5.0, the fork's derives add lengths with the saturating
+# `tls_codec::len_add` instead of `+`.
+[patch.crates-io]
+tls_codec = { git = "https://github.com/cryspen/formats", rev = "51fb27393f3dde769a181f93b4cddfc346113478" }
+tls_codec_derive = { git = "https://github.com/cryspen/formats", rev = "51fb27393f3dde769a181f93b4cddfc346113478" }

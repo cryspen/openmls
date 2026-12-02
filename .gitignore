@@ -16,3 +16,7 @@ fuzz/artifacts
 
 # AI
 .cursor/
+
+# Locally built aeneas and charon binaries of the hax extraction (see the
+# `[tools]` section of `hax.toml`)
+/.hax-tools
