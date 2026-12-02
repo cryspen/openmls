@@ -1,0 +1,6 @@
+# Top theorems checked by axiom_gate.py (`import` lines, then fully qualified theorem names).
+import OpenmlsFull.Verification.PanicFreedom
+import OpenmlsFull.Verification.ValidateCommit
+openmls.group.public_group.staged_commit.PublicGroup.validate_commit.pf
+openmls.group.public_group.staged_commit.PublicGroup.validate_commit.checks
+openmls.group.public_group.staged_commit.PublicGroup.validate_commit.spec.proof

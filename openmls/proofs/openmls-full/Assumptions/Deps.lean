@@ -399,9 +399,16 @@ structure openmls_traits.crypto.OpenMlsCrypto (Self : Type _) where
     Std.U8 → RustM (core.result.Result openmls_traits.types.HpkeKeyPair
     openmls_traits.types.CryptoError)
 
-/-- Empty: the dependency trait `openmls_traits.crypto.OpenMlsCrypto` has no hax contracts. -/
+/-- HAND EDIT (not generated; see the header of `DepsModels.lean`). The trait-level contract of
+the crypto provider, a hypothesis (`…InstLawful`) of every generated spec that is generic over
+`OpenMlsCrypto`. Rust's `openmls_traits` has no hax contracts; the one field is trust base T1
+(`Assumptions/TrustBase.lean`, `CryptoHashTotal`):
+* `hash_total`: `hash` returns (`ok r`, where `r` may be an `Err`): it neither panics nor
+  diverges, for any provider value, hash algorithm and input. -/
 structure openmls_traits.crypto.OpenMlsCrypto.Lawful (Self : Type _)
   (Inst : openmls_traits.crypto.OpenMlsCrypto Self) : Prop where
+  hash_total (crypto : Self) (ht : openmls_traits.types.HashType) (data : Slice Std.U8) :
+    ∃ r, Inst.hash crypto ht data = ok r
 
 /-- Trait declaration: [openmls_traits::mode::MaybeSend]
     Source: 'traits/src/traits.rs', lines 64:4-64:23

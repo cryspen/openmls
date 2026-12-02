@@ -1,0 +1,2 @@
+# Names (one per line) of defs whose generated pf_trivial spec fails to build; left out by gen_trivial_specs.py.
+# Currently none (all 84 single-ok defs and 12 constants build).

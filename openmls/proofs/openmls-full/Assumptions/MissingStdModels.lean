@@ -438,7 +438,7 @@ def std.hash.random.RandomState.Insts.CoreCloneClone :
 
 /-! ## Time and clock
 
-Assumption: the only assumption about the clock is that `SystemTime::now` returns some
+Trust base T4: the only assumption about the clock is that `SystemTime::now` returns some
 value (`SystemTime.clock`, an `opaque` constant) and never fails. `Duration` and `SystemTime`
 are exact integers (nanoseconds), so the arithmetic below never overflows (std's `Duration` is
 bounded by `u64::MAX` seconds, which `as_secs` truncates to). DEVIATION(std): the runtime clock
@@ -500,7 +500,7 @@ def std.time.SystemTime.Insts.CoreCmpPartialOrdSystemTime :
 structure std.time.SystemTimeError where
   dur : core.time.Duration
 
-/-- The wall clock (assumption). Any value would do; `now` never fails. -/
+/-- TRUST BASE T4: the wall clock. Any value would do; `now` never fails. -/
 opaque std.time.SystemTime.clock : std.time.SystemTime
 
 /-- [std::time::{SystemTime}::now]: the (opaque) clock value. -/

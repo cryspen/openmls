@@ -73,3 +73,45 @@ identifiers) or to new dependency traits.
   impls from and `OpenmlsFull.Assumptions.Deps` built:
 
       scripts/gen_external_names.py lean external-names.json
+
+## Proof tooling
+
+These scripts check the proofs of `../Verification/` (`../Verification/README.md`)
+against the generated statements and the trust base
+(`../Assumptions/TrustBase.lean`). They need an extraction set up by `setup.sh`.
+
+The panic-freedom scripts start from `PublicGroup::validate_commit` (`--root a,b`
+to change it) and collect the declarations it reaches: `callgraph/parse.py`
+splits `Funs.lean` and the `../Assumptions/` files into declarations,
+`callgraph/reach.py` computes the transitive closure of the referenced constants
+(an instance pulls in all its methods; `log`, `fmt`, Debug / Display / serde /
+Error / Hash impls are cut).
+
+- `check_statements.py` (run from `..`): every `<fn>.spec.proof` theorem of
+  `lean/OpenmlsFull/Extraction/ProofObligations.lean` (the obligations aeneas
+  generates from the hax contracts) is proved in `../Verification/*.lean` with
+  exactly the generated statement, up to whitespace.
+- `gen_pf_statements.py`: writes `lean/OpenmlsFull/Extraction/PanicFreedom.lean`
+  (generated, never edited by hand): for every reachable `def` of `Funs.lean`
+  returning `RustM _`, callees first, `theorem <f>.pf (binders) :
+  ⦃ ⌜ True ⌝ ⦄ f args ⦃ ⇓ _ => ⌜ True ⌝ ⦄ := by sorry`, with the binders of the
+  def. Rerun after every extraction; `lake build OpenmlsFull.Extraction.PanicFreedom`
+  builds it (with `sorry` warnings).
+- `check_pf_statements.py`: every `theorem <f>.pf` of `../Verification/**`
+  has the generated statement (up to whitespace). Prints the proved / missing /
+  differing counts; exit code 1 on a differing proof or one without a generated
+  statement (missing proofs are not an error). A proof may add hypotheses only if
+  `pf_hypotheses.txt` lists them (`<f> :: <binders>`, inserted after the
+  generated binders); each is a trust-base item, a tree or codec invariant
+  defined in `../Verification/PanicFreedom/`, or a local precondition justified
+  on its line.
+- `gen_trivial_specs.py`: writes `../Verification/Gen/Trivial.lean` (generated,
+  committed): a `@[spec]` lemma `<f>.pf_trivial` for every reachable `def` whose
+  body is a single `ok e` (postcondition `r = e`) and for the scalar constants
+  (`r.val = N`, with `N` computed by the script and checked by Lean). Functions
+  whose lemma does not build go to `trivial_skip.txt`.
+- `axiom_gate.py`: `#print axioms` of the theorems listed in `axiom_targets.txt`;
+  fails on any axiom that is neither in `axiom_allowlist.txt` (Lean's three, the
+  trust-base axioms, the TlsCodec platform axioms) nor an opaque type of
+  `../Assumptions/`. `--runner` replaces the command that runs Lean in `lean/`
+  (default `lake env lean`).

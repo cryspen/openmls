@@ -23,4 +23,5 @@ apply() {  # apply <package> <patch>
 }
 
 apply TlsCodec tls_codec-formats.patch
+apply TlsCodec tls_codec-verification-fixes.patch
 apply TraitsCodec traits-codec-size_of.patch

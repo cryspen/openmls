@@ -18,7 +18,13 @@ that the generated `Extraction/Specs.lean` refers to; the dependency traits have
 `gen_deps.py` emits them, except `core.iter.traits.collect.Extend.Lawful`, which is in
 `scripts/deps_prologue.lean` next to `Extend`. Those of the core traits that hax-lean v0.3.34
 and TlsCodec lack (`Fn`, `Iterator`, `Into`, `IntoIterator`, `BorrowMut`) are in
-`MissingStdModels.lean`. -/
+`MissingStdModels.lean`.
+
+One hand edit of `Deps.lean`, to redo after a regeneration: `gen_deps.py` emits
+`openmls_traits.crypto.OpenMlsCrypto.Lawful` empty; it has the field `hash_total` (`hash`
+returns, trust base T1 of `TrustBase.lean`). The generated spec of `PublicGroup::validate_commit`
+is generic over `OpenMlsCrypto` and takes this structure as a hypothesis: it is how the proof
+assumes that the crypto provider's `hash` returns. -/
 module
 
 public import OpenmlsFull.Assumptions.Deps

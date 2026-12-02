@@ -1,0 +1,27 @@
+# Axioms allowed in the top theorems of the proofs (scripts/axiom_gate.py).
+# Adding a line is a review decision; each non-Lean axiom must be documented in Assumptions/TrustBase.lean
+# (or be an opaque TYPE of Deps / MissingStdModels, or a TlsCodec platform axiom T8).
+# These are exactly the non-type axioms of Assumptions/ (TrustBase T6, T10) plus Lean core and T8.
+# A line is an exact axiom name, or `prefix:<p>` to allow every axiom whose name starts with <p>.
+
+# Lean core
+propext
+Classical.choice
+Quot.sound
+
+# T6 (TrustBase.lean)
+openmls.KeyPackage.clone_ok
+openmls.LeafNode.clone_ok
+
+# T8 platform (TlsCodec scripts/axiom_whitelist.txt)
+CoreModels.core.mem.size_of
+CoreModels.core.mem.size_of_U8
+CoreModels.core.mem.size_of_U16
+CoreModels.core.mem.size_of_U24
+CoreModels.core.mem.size_of_U32
+CoreModels.core.mem.size_of_U64
+CoreModels.core.mem.size_of_Usize
+numBits_eq_64
+
+# T10 (TrustBase.lean)
+openmls.Vec.u8_cmp_lex

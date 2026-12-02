@@ -1,0 +1,68 @@
+# Extra hypotheses allowed in handwritten `<f>.pf` proofs (see check_pf_statements.py).
+# Format: <function name> :: <binders exactly as written in the proof, inserted after the generated binders>
+# Each hypothesis must be defined in Assumptions/TrustBase.lean, be a reviewed per-value precondition defined in
+# Verification/PanicFreedom (TreeWF.lean, CodecSizeExt.lean, loop invariants), or a precise local precondition justified on its line.
+# (TreeBasic.lean): preconditions of the hax contracts of treemath.rs (`#[requires]`).
+binary_tree.array_representation.treemath.LeafNodeIndex.to_tree_index :: (h : self.val ≤ 2147483647)  # requires self <= u32::MAX/2
+binary_tree.array_representation.treemath.ParentNodeIndex.to_tree_index :: (h : self.val ≤ 2147483647)  # requires self <= u32::MAX/2
+binary_tree.array_representation.treemath.TreeNodeIndex.u32 :: (h : binary_tree.array_representation.treemath.TreeNodeIndex.valid self = ok true)  # requires self.valid()
+binary_tree.array_representation.treemath.TreeSize.new :: (h : nodes.val < 2147483648)  # requires nodes < 1 << 31
+# (TreeLeaves.lean, TreeSync.lean): tree well-formedness (Verification/PanicFreedom/TreeWF.lean) and totality of the generic `Default` instances (DefaultTotal, Verification/Std/Collections.lean; discharged for the TreeSync node types).
+binary_tree.array_representation.tree.ABinaryTree.tree_size :: (hwf : ABinaryTree.WF self)
+binary_tree.array_representation.diff.AbDiff.Insts.CoreConvertFromSharedAABinaryTree.from :: (hwf : ABinaryTree.WF tree1) (hd : DefaultTotal coredefaultDefaultInst) (hd1 : DefaultTotal coredefaultDefaultInst1)
+binary_tree.array_representation.tree.ABinaryTree.empty_diff :: (hwf : ABinaryTree.WF self) (hd : DefaultTotal coredefaultDefaultInst) (hd1 : DefaultTotal coredefaultDefaultInst1)
+treesync.TreeSync.empty_diff :: (hwf : TreeSync.WF self)
+treesync.TreeSync.is_leaf_in_tree :: (hwf : TreeSync.WF self)
+treesync.diff.TreeSyncDiff.Insts.CoreConvertFromSharedATreeSync.from :: (hwf : TreeSync.WF tree_sync)
+# (TreeFree.lean): SortedIterInv / FreeLoopInv are the invariants of the leaf iterator (both sides yield finite lists, counter <= size; FreeLoopInv adds leaf_count = counter, size <= 2^31); established by `sorted_iter` / `AbDiff::leaves` (abDiff_leaves_ok), kept by `next` (sortedIter_next_ok). hF/hO: totality of the generic comparison closure / Ord instance.
+binary_tree.array_representation.sorted_iter.SortedIter.Insts.CoreIterTraitsIteratorIterator.next :: (hinv : SortedIterInv coreitertraitsiteratorIteratorInst coreitertraitsiteratorIteratorInst1 self) (hF : ∀ x, ∃ e, coreopsfunctionFnFTupleShared0Clause0_ItemEInst.call self.cmp x = ok e) (hO : ∀ a b, ∃ o, corecmpOrdInst.cmp a b = ok o)
+treesync.diff.TreeSyncDiff.free_leaf_index_loop.body :: (hinv : FreeLoopInv leaf_count iter)
+treesync.diff.TreeSyncDiff.free_leaf_index_loop :: (hinv : FreeLoopInv leaf_count iter)
+treesync.TreeSync.free_leaf_index :: (hwf : TreeSync.WF self)
+group.public_group.PublicGroup.leftmost_free_index :: (hwf : PublicGroup.WF self) (hq : ∃ l, Yields coreitertraitsiteratorIteratorT1SharedAQueuedProposalInst queued_proposals l)  # hq: the generic iterator of queued proposals is finite (callers pass a Vec iterator)
+ciphersuite.hash_ref.HashReference.new :: (hhash : CryptoHashTotal openmls_traitscryptoOpenMlsCryptoInst crypto) (hl : label.val.length ≤ 2 ^ 14) (hv : value.val.length ≤ 2 ^ 31)
+ciphersuite.hash_ref.make_proposal_ref :: (hhash : CryptoHashTotal openmls_traitscryptoOpenMlsCryptoInst crypto) (hv : value.val.length ≤ 2 ^ 31)
+messages.proposals.HashReference.from_raw_proposal :: (hhash : CryptoHashTotal openmls_traitscryptoOpenMlsCryptoInst crypto) (hp : ProposalSerBounded proposal)
+group.mls_group.proposal_store.QueuedProposal.from_proposal_and_sender :: (hhash : CryptoHashTotal openmls_traitscryptoOpenMlsCryptoInst crypto) (hp : ProposalSerBounded proposal)
+group.mls_group.proposal_store.ProposalQueue.add :: (hlen : self.proposal_references.val.length < Usize.max)
+group.mls_group.proposal_store.ProposalQueue.from_committed_proposals_loop1.body :: (hhash : CryptoHashTotal openmls_traitscryptoOpenMlsCryptoInst crypto) (hps : ProposalSerOn (iter : Slice messages.proposals.ProposalOrRef).val) (hq : proposal_queue.proposal_references.val.length + (iter : Slice messages.proposals.ProposalOrRef).val.length ≤ Usize.max)
+group.mls_group.proposal_store.ProposalQueue.from_committed_proposals_loop1 :: (hhash : CryptoHashTotal openmls_traitscryptoOpenMlsCryptoInst crypto) (hps : ProposalSerOn (iter : Slice messages.proposals.ProposalOrRef).val) (hq : proposal_queue.proposal_references.val.length + (iter : Slice messages.proposals.ProposalOrRef).val.length ≤ Usize.max)
+group.mls_group.proposal_store.ProposalQueue.from_committed_proposals :: (hhash : CryptoHashTotal openmls_traitscryptoOpenMlsCryptoInst crypto) (hps : ProposalSerOn (committed_proposals : Slice messages.proposals.ProposalOrRef).val)
+# (CodecSizeExt.lean, CodecSizeProposals.lean): `tls_serialized_len` of values containing an `Extension`. Hypotheses are defs in CodecSizeExt.lean (per value): ExtDataLenLe e = the data of extension e has at most 2^30 bytes (Extension::tls_serialized_len adds with plain usize +; decoded values are < 2^30 bytes); *SizeOK = every Extension inside the value satisfies it; ProposalBodyLenOK = the body of the proposal returns a length <= 2^30 (Proposal::tls_serialized_len adds type_len + body_len with plain +).
+extensions.Extension.Insts.Tls_codecSize.tls_serialized_len :: (h : ExtDataLenLe self)
+extensions.Extensions.Insts.Tls_codecSize.tls_serialized_len :: (h : ExtensionsSizeOK self)
+treesync.node.leaf_node.LeafNodePayload.Insts.Tls_codecSize.tls_serialized_len :: (h : LeafNodePayloadSizeOK self)
+Shared0LeafNodePayload.Insts.Tls_codecSize.tls_serialized_len :: (h : LeafNodePayloadSizeOK self)
+treesync.node.leaf_node.LeafNode.Insts.Tls_codecSize.tls_serialized_len :: (h : LeafNodeSizeOK self)
+Shared0LeafNode.Insts.Tls_codecSize.tls_serialized_len :: (h : LeafNodeSizeOK self)
+key_packages.KeyPackageTbs.Insts.Tls_codecSize.tls_serialized_len :: (h : KeyPackageTbsSizeOK self)
+Shared0KeyPackageTbs.Insts.Tls_codecSize.tls_serialized_len :: (h : KeyPackageTbsSizeOK self)
+key_packages.KeyPackage.Insts.Tls_codecSize.tls_serialized_len :: (h : KeyPackageSizeOK self)
+messages.proposals.AddProposal.Insts.Tls_codecSize.tls_serialized_len :: (h : AddProposalSizeOK self)
+Shared0AddProposal.Insts.Tls_codecSize.tls_serialized_len :: (h : AddProposalSizeOK self)
+messages.proposals.UpdateProposal.Insts.Tls_codecSize.tls_serialized_len :: (h : UpdateProposalSizeOK self)
+Shared0UpdateProposal.Insts.Tls_codecSize.tls_serialized_len :: (h : UpdateProposalSizeOK self)
+messages.proposals.ReInitProposal.Insts.Tls_codecSize.tls_serialized_len :: (h : ReInitProposalSizeOK self)
+Shared0ReInitProposal.Insts.Tls_codecSize.tls_serialized_len :: (h : ReInitProposalSizeOK self)
+messages.proposals.GroupContextExtensionProposal.Insts.Tls_codecSize.tls_serialized_len :: (h : GroupContextExtensionProposalSizeOK self)
+messages.proposals.Proposal.Insts.Tls_codecSize.tls_serialized_len :: (h : ProposalBodyLenOK self)
+# (Validation*.lean, Top.lean). hWF: tree well-formedness (PanicFreedom/TreeWF.lean), needed by `TreeSync::is_leaf_in_tree`. hiter: `IterY` (Verification/Std/Finite.lean): the loop iterator (an arbitrary value of an iterator type in the generated statement) yields a finite list; needed because an arbitrary `Enumerate` counter can overflow and the `insert_unique_*` iterator is generic; callers pass fresh iterators (proved). Top: T1 + per-value T7a (Assumptions/TrustBase.lean) + WF (T7b is proved, PanicFreedom/CodecHashRef.lean).
+group.public_group.validation.PublicGroup.validate_remove_proposals_loop.body :: (hWF : PublicGroup.WF self)
+group.public_group.validation.PublicGroup.validate_remove_proposals_loop :: (hWF : PublicGroup.WF self)
+group.public_group.validation.PublicGroup.validate_remove_proposals :: (hWF : PublicGroup.WF self)
+group.public_group.validation.PublicGroup.check_extension_support_loop.body :: (hiter : IterY FullLeavesIterInst iter)
+group.public_group.validation.PublicGroup.check_extension_support_loop :: (hiter : IterY FullLeavesIterInst iter)
+group.public_group.validation.PublicGroup.validate_group_context_extensions_proposal_loop.body :: (hiter : IterY GceIterInst iter)
+group.public_group.validation.PublicGroup.validate_group_context_extensions_proposal_loop :: (hiter : IterY GceIterInst iter)
+group.public_group.validation.PublicGroup.validate_key_uniqueness_loop.body :: (hiter : IterY MembersIterInst iter)
+group.public_group.validation.PublicGroup.validate_key_uniqueness_loop :: (hiter : IterY MembersIterInst iter)
+group.public_group.validation.insert_unique_signature_keys_loop.body :: (hiter : IterY coreitertraitsiteratorIteratorT0VecU8Inst iter)
+group.public_group.validation.insert_unique_signature_keys_loop :: (hiter : IterY coreitertraitsiteratorIteratorT0VecU8Inst iter)
+group.public_group.validation.insert_unique_signature_keys :: (hiter : IterY coreitertraitsiteratorIteratorT0VecU8Inst signature_keys)
+group.public_group.validation.insert_unique_encryption_keys_loop.body :: (hiter : IterY coreitertraitsiteratorIteratorT0VecU8Inst iter)
+group.public_group.validation.insert_unique_encryption_keys_loop :: (hiter : IterY coreitertraitsiteratorIteratorT0VecU8Inst iter)
+group.public_group.validation.insert_unique_encryption_keys :: (hiter : IterY coreitertraitsiteratorIteratorT0VecU8Inst encryption_keys)
+group.public_group.validation.insert_unique_init_keys_loop.body :: (hiter : IterY coreitertraitsiteratorIteratorT0VecU8Inst iter)
+group.public_group.validation.insert_unique_init_keys_loop :: (hiter : IterY coreitertraitsiteratorIteratorT0VecU8Inst iter)
+group.public_group.validation.insert_unique_init_keys :: (hiter : IterY coreitertraitsiteratorIteratorT0VecU8Inst init_keys)
+group.public_group.staged_commit.PublicGroup.validate_commit :: (hH : CryptoHashTotal openmls_traitscryptoOpenMlsCryptoInst crypto) (hP : CommitSerOn mls_content) (hWF : PublicGroup.WF self)

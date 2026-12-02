@@ -1,0 +1,205 @@
+diff --git a/tls_codec/proofs/tls-codec/lean/TlsCodec/Verification/FunctionalCorrectness.lean b/tls_codec/proofs/tls-codec/lean/TlsCodec/Verification/FunctionalCorrectness.lean
+index 1d54825a0..0864d004d 100644
+--- a/tls_codec/proofs/tls-codec/lean/TlsCodec/Verification/FunctionalCorrectness.lean
++++ b/tls_codec/proofs/tls-codec/lean/TlsCodec/Verification/FunctionalCorrectness.lean
+@@ -2024,12 +2024,12 @@ theorem Usize.Insts.CoreConvertFromU24.from.spec.functional_correctness (value :
+     core.array.Array.as_mut_slice, rust_primitives.slice.array_as_mut_slice,
+     tls_codec.core.slice.Slice.copy_from_slice_U8_spec, core.num.Usize.from_be_bytes,
+     rust_primitives.arithmetic.from_be_bytes_usize]
+-  · rename_i n hn i1 hi1 hle
++  · rename_i i1 hi1 hle
+     have hnb := System.Platform.numBits_eq
+     have : (Std.Array.to_slice_mut (Std.Array.repeat 8#usize 0#u8)).1.length = 8 := by
+       simp [Std.Array.to_slice_mut, Std.Array.to_slice, Std.Array.repeat_val]
+     scalar_tac
+-  · rename_i n hn i1 hi1 hle p back hp s2 bytes1 hc
++  · rename_i i1 hi1 hle p back hp s2 bytes1 hc
+     have hnb := System.Platform.numBits_eq
+     obtain ⟨hp1, hp2⟩ := hp
+     obtain ⟨hlen, hs2⟩ := hc
+@@ -2043,8 +2043,8 @@ theorem Usize.Insts.CoreConvertFromU24.from.spec.functional_correctness (value :
+     have hi5 : i1.val = 5 := by
+       rw [hl1, hl2] at hlen
+       omega
+-    have hn8 : n.val = 8 := by scalar_tac
+-    have hnb64 : System.Platform.numBits = 64 := by omega
++    have hn8 : (8#usize).val = 8 := rfl
++    have hnb64 : System.Platform.numBits = 64 := numBits_eq_64
+     have hbytes1 : bytes1.val = [0#u8, 0#u8, 0#u8, 0#u8, 0#u8, b0, b1, b2] := by
+       have e2 : (Std.Array.to_slice_mut (Std.Array.repeat 8#usize 0#u8)).1.val = (Std.Array.repeat 8#usize 0#u8).val := rfl
+       have e3 : (p.2 s2).val.length = 8 := by
+diff --git a/tls_codec/proofs/tls-codec/lean/TlsCodec/Verification/Helpers/HandTranslated.lean b/tls_codec/proofs/tls-codec/lean/TlsCodec/Verification/Helpers/HandTranslated.lean
+index 9f42d3330..703cc9838 100644
+--- a/tls_codec/proofs/tls-codec/lean/TlsCodec/Verification/Helpers/HandTranslated.lean
++++ b/tls_codec/proofs/tls-codec/lean/TlsCodec/Verification/Helpers/HandTranslated.lean
+@@ -27,9 +27,23 @@ equal to its original; rewrite with these to reuse the originals' specs. -/
+ namespace Copied
+ theorem checked_alloc_len_eq : checked_alloc_len = _root_.tls_codec.checked_alloc_len := rfl
+ theorem U24.MAX_eq : U24.MAX = _root_.tls_codec.U24.MAX := by with_unfolding_all rfl
++/-- The copy calls the opaque `size_of::<usize>()`, the (patched) extraction its value `8`. -/
++theorem FromUsizeU24.from.LEN_eq :
++    FromUsizeU24.from.LEN = _root_.tls_codec.FromUsizeU24.from.LEN := by
++  obtain ⟨n, hn, hnv⟩ := core.mem.size_of_Usize
++  have h64 := numBits_eq_64
++  have h8 : n = 8#usize := by
++    apply UScalar.eq_of_val_eq
++    show n.val = 8
++    omega
++  simp only [FromUsizeU24.from.LEN, _root_.tls_codec.FromUsizeU24.from.LEN, hn, h8]
+ theorem Usize.Insts.CoreConvertFromU24_eq :
+     Usize.Insts.CoreConvertFromU24 = _root_.tls_codec.Usize.Insts.CoreConvertFromU24 := by
+-  with_unfolding_all rfl
++  have hf : Usize.Insts.CoreConvertFromU24.from = _root_.tls_codec.Usize.Insts.CoreConvertFromU24.from := by
++    funext value
++    simp only [Usize.Insts.CoreConvertFromU24.from, _root_.tls_codec.Usize.Insts.CoreConvertFromU24.from,
++      FromUsizeU24.from.LEN_eq]
++  simp only [Usize.Insts.CoreConvertFromU24, _root_.tls_codec.Usize.Insts.CoreConvertFromU24, hf]
+ theorem U8.Insts.Tls_codecSize.tls_serialized_len_eq :
+     U8.Insts.Tls_codecSize.tls_serialized_len =
+       _root_.tls_codec.U8.Insts.Tls_codecSize.tls_serialized_len := rfl
+diff --git a/tls_codec/proofs/tls-codec/lean/TlsCodec/Verification/Helpers/PrefixSer.lean b/tls_codec/proofs/tls-codec/lean/TlsCodec/Verification/Helpers/PrefixSer.lean
+index 3c370c007..e080602ae 100644
+--- a/tls_codec/proofs/tls-codec/lean/TlsCodec/Verification/Helpers/PrefixSer.lean
++++ b/tls_codec/proofs/tls-codec/lean/TlsCodec/Verification/Helpers/PrefixSer.lean
+@@ -490,11 +490,11 @@ theorem Usize.Insts.CoreConvertFromU24.from_pf (value : U24) :
+     core.array.Array.as_mut_slice, rust_primitives.slice.array_as_mut_slice,
+     core.slice.Slice.copy_from_slice_U8_total, core.num.Usize.from_be_bytes,
+     rust_primitives.arithmetic.from_be_bytes_usize]
+-  · rename_i n hn i1 hi1 hle
++  · rename_i i1 hi1 hle
+     have : (Std.Array.to_slice_mut (Std.Array.repeat 8#usize 0#u8)).1.length = 8 := by
+       simp [Std.Array.to_slice_mut, Std.Array.to_slice, Std.Array.repeat_val]
+     scalar_tac
+-  · rename_i n hn i1 hi1 hle p back hp
++  · rename_i i1 hi1 hle p back hp
+     obtain ⟨hp1, _⟩ := hp
+     have hl2 : (Std.Array.to_slice value).val.length = 3 := by simp [Std.Array.to_slice]
+     have hl1 : p.1.val.length = 8 - i1.val := by
+@@ -513,12 +513,12 @@ theorem Usize.Insts.CoreConvertFromU24.from_content (value : U24) :
+     core.array.Array.as_mut_slice, rust_primitives.slice.array_as_mut_slice,
+     core.slice.Slice.copy_from_slice_U8_spec, core.num.Usize.from_be_bytes,
+     rust_primitives.arithmetic.from_be_bytes_usize]
+-  · rename_i n hn i1 hi1 hle
++  · rename_i i1 hi1 hle
+     have hnb := System.Platform.numBits_eq
+     have : (Std.Array.to_slice_mut (Std.Array.repeat 8#usize 0#u8)).1.length = 8 := by
+       simp [Std.Array.to_slice_mut, Std.Array.to_slice, Std.Array.repeat_val]
+     scalar_tac
+-  · rename_i n hn i1 hi1 hle p back hp s2 bytes1 hc
++  · rename_i i1 hi1 hle p back hp s2 bytes1 hc
+     have hnb := System.Platform.numBits_eq
+     obtain ⟨hp1, hp2⟩ := hp
+     obtain ⟨hlen, hs2⟩ := hc
+@@ -533,8 +533,8 @@ theorem Usize.Insts.CoreConvertFromU24.from_content (value : U24) :
+     have hi5 : i1.val = 5 := by
+       rw [hl1, hl2] at hlen
+       omega
+-    have hn8 : n.val = 8 := by scalar_tac
+-    have hnb64 : System.Platform.numBits = 64 := by omega
++    have hn8 : (8#usize).val = 8 := rfl
++    have hnb64 : System.Platform.numBits = 64 := numBits_eq_64
+     have hbytes1 : bytes1.val = [0#u8, 0#u8, 0#u8, 0#u8, 0#u8, b0, b1, b2] := by
+       have e2 : (Std.Array.to_slice_mut (Std.Array.repeat 8#usize 0#u8)).1.val = (Std.Array.repeat 8#usize 0#u8).val := rfl
+       have e3 : (p.2 s2).val.length = 8 := by
+@@ -638,7 +638,7 @@ theorem U24.Insts.CoreConvertTryFromUsizeError.try_from_char (value : Std.Usize)
+       obtain ⟨a, ha, hav⟩ := ‹∃ a, _ ∧ _›
+       subst ha
+       simp_all
+-      obtain ⟨b0, b1, b2, hb, hv⟩ := usize_low3_bytes value this ‹_› _ ‹_ * 8 = 64›
++      obtain ⟨b0, b1, b2, hb, hv⟩ := usize_low3_bytes value this ‹_› _ (by norm_num : 8 * 8 = 64)
+       exact ⟨b0, b1, b2, hb, hv⟩
+     · simp_all [tryCF]
+       obtain ⟨a, ha, -⟩ := ‹∃ a, _ ∧ _›
+diff --git a/tls_codec/proofs/tls-codec/lean/TlsCodec/Verification/PanicFreedom.lean b/tls_codec/proofs/tls-codec/lean/TlsCodec/Verification/PanicFreedom.lean
+index 416857c45..afbae5506 100644
+--- a/tls_codec/proofs/tls-codec/lean/TlsCodec/Verification/PanicFreedom.lean
++++ b/tls_codec/proofs/tls-codec/lean/TlsCodec/Verification/PanicFreedom.lean
+@@ -787,12 +787,12 @@ theorem Usize.Insts.CoreConvertFromU24.from.spec.panic_freedom (value : U24) :
+     core.array.Array.as_mut_slice, rust_primitives.slice.array_as_mut_slice,
+     tls_codec.core.slice.Slice.copy_from_slice_U8_total, core.num.Usize.from_be_bytes,
+     rust_primitives.arithmetic.from_be_bytes_usize]
+-  · rename_i n hn i1 hi1 hle
++  · rename_i i1 hi1 hle
+     have hnb := System.Platform.numBits_eq
+     have : (Std.Array.to_slice_mut (Std.Array.repeat 8#usize 0#u8)).1.length = 8 := by
+       simp [Std.Array.to_slice_mut, Std.Array.to_slice, Std.Array.repeat_val]
+     scalar_tac
+-  · rename_i n hn i1 hi1 hle p back hp
++  · rename_i i1 hi1 hle p back hp
+     have hnb := System.Platform.numBits_eq
+     obtain ⟨hp1, _⟩ := hp
+     have hl2 : (Std.Array.to_slice value).val.length = 3 := by
+@@ -802,10 +802,6 @@ theorem Usize.Insts.CoreConvertFromU24.from.spec.panic_freedom (value : U24) :
+     rw [hl1, hl2]
+     have := numBits_eq_64
+     scalar_tac
+-  · rename_i n hn hlt
+-    have hnb := System.Platform.numBits_eq
+-    simp at hlt
+-    omega
+ 
+ theorem U24.Insts.CoreConvertTryFromUsizeError.try_from.spec.panic_freedom (value : Std.Usize) :
+   ⦃ ⌜ True ⌝ ⦄
+diff --git a/tls_codec/proofs/tls-codec/lean/TlsCodec/Verification/Std/Io.lean b/tls_codec/proofs/tls-codec/lean/TlsCodec/Verification/Std/Io.lean
+index 147d7c168..0ccf3bd00 100644
+--- a/tls_codec/proofs/tls-codec/lean/TlsCodec/Verification/Std/Io.lean
++++ b/tls_codec/proofs/tls-codec/lean/TlsCodec/Verification/Std/Io.lean
+@@ -419,19 +419,19 @@ theorem read_to_end_law {R : Type _} {inst : alloc.io.read.Read R} {v : R → Li
+     {a : R → Nat → R} (h : RLaw inst v a) (r : R) (buf : alloc.vec.Vec Std.U8)
+     (hb : buf.val.length + (v r).length ≤ Usize.max) :
+     ⦃ ⌜ True ⌝ ⦄ alloc.io.read.Read.read_to_end.default inst r buf
+-    ⦃ ⇓ y => ⌜ (∃ n, y.1 = .Ok n) ∧ y.2.1 = a r (v r).length ∧
++    ⦃ ⇓ y => ⌜ (∃ n, y.1 = core.result.Result.Ok n) ∧ y.2.1 = a r (v r).length ∧
+         y.2.2.1.val = buf.val ++ v r ∧ y.2.2.2 = fun x => x ⌝ ⦄ := by
+   unfold alloc.io.read.Read.read_to_end.default
+   apply Aeneas.Std.WP.spec_to_mvcgen
+-  apply Aeneas.Std.WP.spec_bind (Pₘ := fun y => ∃ w : alloc.vec.Vec Std.U8,
+-      y = (.Ok (), a r (v r).length, w) ∧ w.val = buf.val ++ v r)
+-  · apply Aeneas.Std.loop.spec_decr_nat (fun p : R × alloc.vec.Vec Std.U8 => (v p.1).length)
+-      (fun p : R × alloc.vec.Vec Std.U8 => ∃ m, m ≤ (v r).length ∧ p.1 = a r m ∧
+-        p.2.val = buf.val ++ (v r).take m)
+-    · rintro ⟨s, w⟩ ⟨m, hm, hs, hw⟩
+-      dsimp only at hs hw
++  apply Aeneas.Std.WP.spec_bind (Pₘ := fun y => ∃ (w : alloc.vec.Vec Std.U8) (sz : Nat),
++      y = (core.result.Result.Ok (), a r (v r).length, w, sz) ∧ w.val = buf.val ++ v r)
++  · apply Aeneas.Std.loop.spec_decr_nat (fun p : R × alloc.vec.Vec Std.U8 × Nat => (v p.1).length)
++      (fun p : R × alloc.vec.Vec Std.U8 × Nat => ∃ m, m ≤ (v r).length ∧ p.1 = a r m ∧
++        p.2.1.val = buf.val ++ (v r).take m ∧ 0 < p.2.2)
++    · rintro ⟨s, w, sz⟩ ⟨m, hm, hs, hw, hsz⟩
++      dsimp only at hs hw hsz
+       have hvs : v s = (v r).drop m := by rw [hs]; exact h.adv_view r m hm
+-      obtain ⟨k, hk, he⟩ := h.read s (Slice.from (List.replicate 32 0#u8) (by simp [Usize.max]; scalar_tac))
++      obtain ⟨k, hk, he⟩ := h.read s (Slice.from (List.replicate (min sz 1048576) 0#u8) (by simp [Usize.max]; scalar_tac))
+       simp only [hvs, Slice.from_val, List.length_drop, List.length_replicate] at hk
+       show Aeneas.Std.WP.spec (Std.bind (inst.read s _) _) _
+       rw [he]
+@@ -440,23 +440,23 @@ theorem read_to_end_law {R : Type _} {inst : alloc.io.read.Read R} {v : R → Li
+       by_cases hk0 : k.val = 0
+       · rw [if_pos hk0, Aeneas.Std.WP.spec_ok]
+         have hmv : m = (v r).length := by omega
+-        refine ⟨w, ?_, ?_⟩
+-        · show (_, a s k.val, _) = _
++        refine ⟨w, sz, ?_, ?_⟩
++        · show (_, a s k.val, _, _) = _
+           rw [hk0, h.adv_zero, hs, hmv]
+         · show w.val = _
+           rw [hw, hmv, List.take_length]
+-      · rw [if_neg hk0, if_neg (by omega)]
++      · rw [if_neg hk0, if_neg (show ¬ (k.val > sz) by omega)]
+         rw [vec_extend_eq _ _ (by simp [cut_val, hw]; omega)]
+         simp only [Aeneas.Std.bind_ok, Aeneas.Std.bind_tc_ok]
+         rw [Aeneas.Std.WP.spec_ok]
+         dsimp only
+-        refine ⟨⟨m + k.val, by omega, by rw [hs, h.adv_adv r m k.val (by omega)], ?_⟩, ?_⟩
++        refine ⟨⟨m + k.val, by omega, by rw [hs, h.adv_adv r m k.val (by omega)], ?_, by (try dsimp only); split <;> omega⟩, ?_⟩
+         · simp only [Slice.from_val, hw, cut_val, hvs, List.append_assoc]
+           rw [List.take_take, Nat.min_eq_left (by simp; omega), List.take_append_of_le_length
+             (by simp; omega), List.take_take, Nat.min_self, ← List.take_add]
+         · rw [h.adv_view s k.val (by rw [hvs]; simp; omega), hvs]; simp; omega
+-    · exact ⟨0, by omega, (h.adv_zero r).symm, by simp⟩
+-  · intro y ⟨w0, hy, hw0⟩
++    · exact ⟨0, by omega, (h.adv_zero r).symm, by simp, by simp⟩
++  · intro y ⟨w0, sz0, hy, hw0⟩
+     rw [hy]
+     obtain ⟨d, hd, hdv⟩ := usize_sub_ok (Slice.len (Slice.from w0.val w0.property))
+       (Slice.len (Slice.from buf.val buf.property)) (by simp [Slice.len_val, hw0])
